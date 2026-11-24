@@ -9,12 +9,17 @@
 // prebuilt binary ships and nothing needs a signature or notarisation.
 //
 // Output, one line per readable pid:
-//   <pid> <phys_footprint_bytes> <rss_bytes> <bsd_status> <executable_path>
+//   <pid> <phys_footprint_bytes> <rss_bytes> <bsd_status> <task_priority> <executable_path>
 //
 // The path matters: `ps -o comm=` prints a bare "sleep" for some processes,
 // with no way to tell a system binary from an app. proc_pidpath always gives
 // the real path, so the filters in memory.js can actually see what they
 // are looking at.
+//
+// task_priority is pti_priority. It is 4 for a process under PRIO_DARWIN_BG
+// (taskpolicy -b) and ~25-31 for a normal one, so "is this app on the
+// efficiency cores" can be read from the kernel instead of from our own
+// bookkeeping. -1 means the process could not be read.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,10 +55,16 @@ int main(void) {
         pathbuf[0] = '\0';
         if (proc_pidpath(pid, pathbuf, sizeof(pathbuf)) <= 0) pathbuf[0] = '\0';
 
-        printf("%d %llu %llu %d %s\n", pid,
+        struct proc_taskinfo ti;
+        memset(&ti, 0, sizeof(ti));
+        int pri = -1;
+        if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti)) == (int)sizeof(ti))
+            pri = ti.pti_priority;
+
+        printf("%d %llu %llu %d %d %s\n", pid,
                (unsigned long long)ru.ri_phys_footprint,
                (unsigned long long)ru.ri_resident_size,
-               status, pathbuf);
+               status, pri, pathbuf);
     }
     free(pids);
     return 0;

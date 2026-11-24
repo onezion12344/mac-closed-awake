@@ -1,6 +1,6 @@
 {
   "name": "mac-closed-awake",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Your Mac stays awake — lid closed or not. No sleep, ever.",
   "main": "main.js",
   "author": "Harry Huang <onezion12344@gmail.com>",
@@ -13,7 +13,8 @@
     "start": "electron .",
     "build": "electron-builder --mac",
     "build:mas": "electron-builder --mac --mas",
-    "dist": "electron-builder --mac --publish never"
+    "dist": "electron-builder --mac --publish never",
+    "test": "node --test test/*.test.js"
   },
   "build": {
     "appId": "com.onezion.mac-closed-awake",

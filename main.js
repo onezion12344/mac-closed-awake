@@ -6,6 +6,7 @@ const net = require('net')
 
 const { verifyActivationCode } = require('./license')
 const mem = require('./memory')
+const core = require('./core')
 
 // ⚠️ PRODUCTION WARNING: This is a TEST Stripe link with test-mode success_url.
 // Before shipping: (1) swap to production Payment Link URL, (2) set production
@@ -513,7 +514,7 @@ ipcMain.handle('start', async (_, secs) => {
     // (If the user wants cooler/quieter runs, enable LPM in System Settings →
     // Battery; our app just displays its current state in the UI.)
 
-    // Mark active session so crash recovery can resume or clean up
+    // Mark active session so crash safety can resume or clean up
     saveConfig({ ...loadConfig(), isAwake: true })
 
     startTimer(secs)
@@ -858,6 +859,8 @@ async function doCleanupOnce() {
   // Never leave someone's app frozen because we exited.
   const thawed = mem.thawAll()
   if (thawed.thawed) logError(`thawed ${thawed.thawed} frozen app(s) on quit`)
+  // Demoted apps still work, but the UI that could undo it is going away.
+  try { await core.restoreAll() } catch (e) { logError('core restore failed:', e.message) }
   stopCaffeinate()
   stopPowerMonitor()
   clearInterval(restoreTimer)
@@ -1201,8 +1204,21 @@ function memRecentApps() {
 
 ipcMain.handle('mem-list', async () => {
   try {
-    const { apps, system } = await memCollect()
-    return { ok: true, apps, system, frozen: mem.frozenNames() }
+    const [{ apps, system }, la] = await Promise.all([
+      memCollect(),
+      core.listApps().catch(() => ({ apps: [], front: null })),
+    ])
+    // One row per outermost .app, so the bundle id must come from the
+    // outermost entry that owns any of the row's pids — not a helper's.
+    for (const app of apps) app.bundleId = core.bundleForPids(app.pids, la.apps)
+    return {
+      ok: true,
+      apps,
+      system,
+      frozen: mem.frozenNames(),
+      front: la.front,
+      core: core.getState({ isPro: loadConfig().isPro === true }),
+    }
   } catch (e) {
     logError('mem-list failed:', e.message)
     return { ok: false, error: e.message, apps: [], system: {} }
@@ -1230,6 +1246,38 @@ ipcMain.handle('mem-thaw-all', async () => {
 ipcMain.handle('mem-purge', async () => {
   const r = await mem.purgeCaches()
   logError('purge caches:', JSON.stringify(r))
+  return r
+})
+
+// ── Core control (E-core bias) ──
+// Free is capped at five apps and manual Eco/Full; Pro unlocks Auto and the
+// master switch. The gate is enforced here, not only in the renderer.
+ipcMain.handle('core-set-rule', async (_e, payload) => {
+  const p = payload || {}
+  const cfg = loadConfig()
+  const r = await core.setRule(
+    String(p.bundleId || ''),
+    String(p.name || ''),
+    String(p.mode || ''),
+    { isPro: cfg.isPro === true, pids: Array.isArray(p.pids) ? p.pids : [] }
+  )
+  if (r.ok) updateTrayMenu()
+  return r
+})
+
+ipcMain.handle('core-remove-rule', async (_e, payload) => {
+  const p = payload || {}
+  const r = await core.removeRule(String(p.bundleId || ''), {
+    pids: Array.isArray(p.pids) ? p.pids : [],
+  })
+  if (r.ok) updateTrayMenu()
+  return r
+})
+
+ipcMain.handle('core-set-master', async (_e, enabled) => {
+  const cfg = loadConfig()
+  const r = await core.setMaster(enabled === true, { isPro: cfg.isPro === true })
+  if (r.ok) updateTrayMenu()
   return r
 })
 
@@ -1366,9 +1414,13 @@ function quitApp() {
 
 app.whenReady().then(async () => {
   mem.init(app.getPath('userData'))
+  core.init(app.getPath('userData'))
+  // Rules are re-applied to already-running apps, and to relaunched ones,
+  // without the Core panel having to stay open.
+  core.start(() => loadConfig().isPro === true)
   // Anything still recorded as frozen at startup is from a previous run that
   // died without cleaning up — those apps are stuck stopped right now, so
-  // thawing them here is the recovery path.
+  // thawing them here is the safety path.
   const stale = mem.thawAll()
   if (stale.thawed) logError(`thawed ${stale.thawed} app(s) frozen by a previous run`)
   createWindow()
@@ -1384,7 +1436,7 @@ app.whenReady().then(async () => {
     logError('Helper setup failed:', e.message)
   }
 
-  // Crash/recovery: if we died while awake, resume state; otherwise clean up stale pmset flags.
+  // Crash/safety: if we died while awake, resume state; otherwise clean up stale pmset flags.
   try {
     const cfg = loadConfig()
     const status = await sendHelper('STATUS')
@@ -1411,7 +1463,7 @@ app.whenReady().then(async () => {
       await doCleanup()
     }
   } catch (e) {
-    logError('Startup recovery check failed:', e.message)
+    logError('Startup safety check failed:', e.message)
   }
 })
 

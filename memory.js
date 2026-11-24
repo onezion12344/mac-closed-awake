@@ -40,7 +40,7 @@ function totalRAMMB() {
 // The output format is versioned into the filename. A stale binary left by an
 // older build would otherwise be reused and silently produce a field count the
 // parser rejects — an empty list that looks like "no apps are running".
-const PROBE_FMT = 2
+const PROBE_FMT = 3
 const PROBE_SRC = 'footprint_probe.c'
 let probePath = null        // resolved usable binary
 let probeBuilding = null    // in-flight compile, so we only build once
@@ -98,7 +98,7 @@ function ensureProbe() {
   return probeBuilding
 }
 
-// pid -> { footprintMB, rssMB, stopped, path }
+// pid -> { footprintMB, rssMB, stopped, pri, path }
 async function footprintMap() {
   const bin = await ensureProbe()
   if (!bin) return slowFootprintMap()
@@ -106,7 +106,7 @@ async function footprintMap() {
     const { stdout } = await execFileAsync(bin, [], { maxBuffer: 32 * 1024 * 1024, timeout: 15000 })
     const map = new Map()
     for (const line of stdout.split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/)
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s*(.*)$/)
       if (!m) continue
       map.set(parseInt(m[1], 10), {
         memMB: Math.round(parseInt(m[2], 10) / 1048576),
@@ -114,7 +114,10 @@ async function footprintMap() {
         // SSUSP/SSTOP — the kernel's own answer to "is this frozen",
         // independent of what our paused.json claims.
         stopped: parseInt(m[4], 10) === 4,
-        path: m[5] || '',
+        // pti_priority: 4 under PRIO_DARWIN_BG (taskpolicy -b), ~25-31
+        // normally. -1 when the process could not be read.
+        pri: parseInt(m[5], 10),
+        path: m[6] || '',
       })
     }
     // A probe that reads nothing (wrong format, blocked, stripped) must not
@@ -226,7 +229,7 @@ async function collect() {
     if (!label) continue
 
     if (!groups.has(label.name)) {
-      groups.set(label.name, { name: label.name, kind: label.kind, pids: [], cpu: 0, memMB: 0, stopped: 0, total: 0 })
+      groups.set(label.name, { name: label.name, kind: label.kind, pids: [], cpu: 0, memMB: 0, stopped: 0, eco: 0, knownPrio: 0, total: 0 })
     }
     const g = groups.get(label.name)
     g.pids.push(pid)
@@ -236,6 +239,13 @@ async function collect() {
     // Trust the kernel state over our own bookkeeping: `ps` shows T for
     // stopped, and it stays right even if something else froze or resumed it.
     if (m[3].startsWith('T') || memMap.get(pid)?.stopped) g.stopped += 1
+    // pti_priority from the probe: 4 under taskpolicy -b. Mixed helpers make
+    // the row "partial" rather than claiming the whole app is on E-cores.
+    const pri = memMap.get(pid)?.pri
+    if (Number.isInteger(pri) && pri >= 0) {
+      g.knownPrio += 1
+      if (pri <= 5) g.eco += 1
+    }
   }
 
   const apps = [...groups.values()]
@@ -249,6 +259,8 @@ async function collect() {
       pids: g.pids,
       frozen: g.stopped > 0 && g.stopped === g.total,
       partial: g.stopped > 0 && g.stopped < g.total,
+      // Kernel truth, not our rule book.
+      core: g.eco > 0 ? (g.eco === g.total ? 'eco' : 'partial') : (g.knownPrio > 0 ? 'full' : 'unknown'),
     }))
     .sort((a, b) => b.memMB - a.memMB)
 

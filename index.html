@@ -907,6 +907,72 @@
     text-align: center;
   }
 
+  /* ── Core control panel ── */
+  .core-quota {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    text-align: center;
+    margin: 8px 0 10px;
+  }
+  .core-quota b { color: var(--gold); }
+  .core-row {
+    display: grid;
+    grid-template-columns: 1fr auto 18px;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    margin-bottom: 5px;
+  }
+  .core-row.is-assigned {
+    border-color: rgba(58, 138, 138, 0.45);
+    background: rgba(58, 138, 138, 0.08);
+  }
+  .core-seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .core-opt {
+    padding: 5px 8px;
+    border: 0;
+    border-right: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .core-opt:last-child { border-right: 0; }
+  .core-opt:hover:not(:disabled) { color: var(--cream); background: rgba(240, 192, 74, 0.10); }
+  .core-opt.on { background: var(--gradient); color: var(--bg); font-weight: 700; }
+  .core-opt:disabled { opacity: 0.35; cursor: default; }
+  .core-x {
+    width: 18px; height: 18px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted-dim);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .core-x:hover { color: var(--orange); }
+  .core-x.placeholder { visibility: hidden; }
+  .upgrade-reason {
+    display: none;
+    font-size: 11px;
+    color: var(--orange);
+    margin: -4px 0 10px;
+    line-height: 1.45;
+  }
+
   /* Upgrade banner */
   .upgrade-banner {
     display: none;
@@ -947,6 +1013,9 @@
     justify-content: center;
   }
   .overlay.show { display: flex; }
+  /* Upgrades can be opened from inside another panel (Core control), so the
+     licence card must outrank the generic overlay z-index. */
+  #licenseOverlay { z-index: 200; }
   .overlay-card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -1348,7 +1417,8 @@
   <div class="overlay-card">
     <div style="font-size:32px;margin-bottom:12px">&#x2B50;</div>
     <h2>Activate Pro</h2>
-    <p>Enter your license key from Stripe to unlock unlimited sessions &amp; forever mode.</p>
+    <p>Enter your license key from Stripe to unlock Pro: unlimited sessions, forever mode, and core control.</p>
+    <div class="upgrade-reason" id="upgradeReason"></div>
     <input type="text" id="licenseInput" placeholder="XXXX-XXXX-XXXX-XXXX" style="
       width: 100%; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--surface); color: var(--cream); font-family: var(--font-mono); font-size: 13px;
@@ -1435,6 +1505,45 @@
     <div class="mem-purge-note" id="memPurgeNote"></div>
     <div style="text-align:center">
       <a href="#" onclick="closeMemory()" style="font-size:11px;color:rgba(245,238,218,0.4);text-decoration:none">Close</a>
+    </div>
+  </div>
+</div>
+
+<!-- Core control: per-app E-core scheduling (taskpolicy -b) -->
+<div class="overlay" id="coreOverlay">
+  <div class="overlay-card" style="max-width: 580px; text-align: left;">
+    <div style="font-size:24px;margin-bottom:6px;text-align:center">&#9881;</div>
+    <h2 style="text-align:center">Core control</h2>
+
+    <div class="mem-note">
+      <b>Eco keeps an app on the efficiency cores.</b> It is a scheduler bias,
+      not a hard pin &mdash; macOS can still use P-cores when it wants.
+      <b>Full</b> means the OS default; macOS has no way to force P-cores.
+      <span class="mem-note-sub">Rules are re-applied when an app relaunches,
+      and everything is restored when this app quits.</span>
+    </div>
+
+    <label class="egg-row" title="Apps without a rule run Eco whenever they are not frontmost">
+      <input type="checkbox" id="coreMasterCheckbox" onclick="toggleCoreMaster(event)">
+      <div class="egg-toggle"></div>
+      <div class="egg-label">Auto for background apps <span class="pro-tag" data-pro-lock>&#128274; PRO</span></div>
+    </label>
+
+    <div class="core-quota" id="coreQuota">reading&hellip;</div>
+
+    <div class="mem-filters" id="coreFilters">
+      <button class="mem-filter on" data-filter="all">all</button>
+      <button class="mem-filter" data-filter="assigned">assigned</button>
+      <button class="mem-filter" data-filter="background">background</button>
+    </div>
+
+    <div class="mem-list" id="coreList"><div class="mem-empty">Reading&hellip;</div></div>
+
+    <div class="mem-foot">
+      <button class="mem-mini" onclick="loadCore()">Refresh</button>
+    </div>
+    <div style="text-align:center">
+      <a href="#" onclick="closeCore()" style="font-size:11px;color:rgba(245,238,218,0.4);text-decoration:none">Close</a>
     </div>
   </div>
 </div>
@@ -1587,6 +1696,8 @@
     <button class="cleanup-btn" onclick="openCleanup()">&#129529; &nbsp;Free up disk space…</button>
 
     <button class="cleanup-btn" onclick="openMemory()">&#10052; &nbsp;Memory &amp; frozen apps&hellip;</button>
+
+    <button class="cleanup-btn" onclick="openCore()">&#9881; &nbsp;Core control&hellip;</button>
 
     <div class="footer">
       <span id="appVersion">MacClosedAwake</span> &mdash; <a href="#" onclick="openUpgrade()">Upgrade</a>
@@ -1798,7 +1909,12 @@ async function stop() {
   }
 }
 
-function openUpgrade() {
+function openUpgrade(reason) {
+  const el = $('upgradeReason')
+  if (el) {
+    el.textContent = reason || ''
+    el.style.display = reason ? 'block' : 'none'
+  }
   $('licenseOverlay').classList.add('show');
 }
 
@@ -2093,6 +2209,7 @@ function closeMemory() {
 // the shutdown countdown, which is not dismissible once it starts.
 const DISMISSIBLE_OVERLAYS = {
   memOverlay: closeMemory,
+  coreOverlay: closeCore,
   cleanupOverlay: closeCleanup,
   licenseOverlay: closeLicense,
   nuclearOverlay: closeNuclear,
@@ -2114,10 +2231,15 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
-  // Topmost first: the overlays are siblings, so later in the DOM wins.
-  const open = [...document.querySelectorAll('.overlay.show')].reverse()
-  for (const el of open) {
-    if (dismissOverlay(el)) {
+  // Topmost first. DOM order handles equal z-index; the licence overlay is
+  // raised above the others so it must be compared by z-index, not position.
+  const open = [...document.querySelectorAll('.overlay.show')].sort((a, b) => {
+    const za = parseInt(getComputedStyle(a).zIndex, 10) || 0
+    const zb = parseInt(getComputedStyle(b).zIndex, 10) || 0
+    return za - zb
+  })
+  for (let i = open.length - 1; i >= 0; i--) {
+    if (dismissOverlay(open[i])) {
       e.preventDefault()
       return
     }
@@ -2301,6 +2423,175 @@ if (window.mca && window.mca.onMemRefresh) {
   window.mca.onMemRefresh(() => { if ($('memOverlay').classList.contains('show')) loadMemory() })
 }
 
+// ── Core control ──
+// The main process enforces the rules; this panel only reads and edits them.
+// Live eco/full comes from the probe's pti_priority, not from our rule book.
+let coreLast = null
+let coreTimer = null
+let coreFilter = 'all'
+let coreBusy = false
+
+function coreIsPro() {
+  return isPro || !!(coreLast && coreLast.core && coreLast.core.isPro === true)
+}
+
+function openCore() {
+  $('coreOverlay').classList.add('show')
+  loadCore()
+  if (coreTimer) clearInterval(coreTimer)
+  // Slower than the memory timer: the watcher enforces, this is only a view.
+  coreTimer = setInterval(() => { if (!document.hidden) loadCore() }, 8000)
+}
+
+function closeCore() {
+  $('coreOverlay').classList.remove('show')
+  if (coreTimer) { clearInterval(coreTimer); coreTimer = null }
+}
+
+async function loadCore() {
+  if (!window.mca || !window.mca.memList) return
+  let r = null
+  try { r = await window.mca.memList() } catch {}
+  if (!r || !r.ok) {
+    $('coreList').innerHTML = '<div class="mem-empty">Core read failed.</div>'
+    return
+  }
+  coreLast = r
+  renderCore()
+}
+
+function renderCore() {
+  if (!coreLast) return
+  const c = coreLast.core || {}
+  const rules = new Map((c.rules || []).map(r => [r.bundleId, r]))
+  const pro = coreIsPro()
+
+  const master = $('coreMasterCheckbox')
+  if (master) master.checked = c.masterAuto === true
+  document.querySelectorAll('#coreOverlay [data-pro-lock]').forEach(el => {
+    el.style.display = pro ? 'none' : ''
+  })
+
+  const quota = $('coreQuota')
+  if (quota) {
+    quota.innerHTML = pro
+      ? 'PRO &middot; unlimited apps'
+      : `Free &middot; <b>${Math.min(c.activeCount || 0, c.limit || 5)} / ${c.limit || 5}</b> apps &middot; Auto is Pro`
+  }
+
+  const all = (coreLast.apps || []).filter(a => a.kind === 'app')
+  const rows = all.filter(a => {
+    if (coreFilter === 'assigned') return rules.has(a.bundleId)
+    if (coreFilter === 'background') return a.bundleId !== coreLast.front
+    return true
+  }).sort((a, b) => {
+    const ra = rules.has(a.bundleId) ? 0 : 1
+    const rb = rules.has(b.bundleId) ? 0 : 1
+    return ra - rb || b.cpu - a.cpu || a.name.localeCompare(b.name)
+  })
+
+  const list = $('coreList')
+  const keepScroll = list.scrollTop
+  if (!rows.length) {
+    list.innerHTML = `<div class="mem-empty">${coreFilter === 'assigned' ? 'No apps assigned yet.' : 'Nothing here.'}</div>`
+  } else {
+    list.innerHTML = rows.map(a => {
+      const rule = rules.get(a.bundleId)
+      const assigned = !!rule
+      const badge =
+        (a.core === 'eco' ? '<span class="mem-badge">eco</span>' : '') +
+        (a.core === 'partial' ? '<span class="mem-badge warn">partial</span>' : '') +
+        (a.bundleId && a.bundleId === coreLast.front ? '<span class="mem-badge">front</span>' : '') +
+        (rule && rule.locked ? '<span class="mem-badge warn">locked</span>' : '') +
+        (!a.bundleId ? '<span class="mem-badge warn">no bundle</span>' : '')
+      const disabled = a.bundleId ? '' : ' disabled'
+      const opt = (mode, label) =>
+        `<button class="core-opt${rule && rule.mode === mode ? ' on' : ''}" data-mode="${mode}"${disabled}>${label}</button>`
+      return `<div class="core-row${assigned ? ' is-assigned' : ''}" data-bundle="${a.bundleId || ''}" data-assigned="${assigned ? 1 : 0}">
+        <div style="min-width:0">
+          <div class="mem-name">${a.name}</div>
+          <div class="mem-sub"><span>${a.procs > 1 ? a.procs + ' procs' : '1 proc'}</span><span>${a.cpu.toFixed(0)}% cpu</span>${badge}</div>
+        </div>
+        <div class="core-seg">${opt('full', 'Full')}${opt('auto', 'Auto')}${opt('eco', 'Eco')}</div>
+        <button class="core-x${assigned ? '' : ' placeholder'}" data-remove="${a.bundleId || ''}" title="Remove rule">&times;</button>
+      </div>`
+    }).join('')
+  }
+  list.scrollTop = keepScroll
+}
+
+document.addEventListener('click', async (e) => {
+  const filter = e.target.closest('#coreFilters .mem-filter')
+  if (filter) {
+    coreFilter = filter.dataset.filter
+    document.querySelectorAll('#coreFilters .mem-filter').forEach(b => b.classList.toggle('on', b === filter))
+    renderCore()
+    return
+  }
+
+  const opt = e.target.closest('#coreOverlay .core-opt')
+  if (opt) {
+    const row = opt.closest('.core-row')
+    const bundleId = row && row.dataset.bundle
+    if (!bundleId || coreBusy) return
+    const mode = opt.dataset.mode
+    const assigned = row.dataset.assigned === '1'
+    if (mode === 'auto' && !coreIsPro()) {
+      openUpgrade('Auto mode — Eco only while the app is not frontmost — is a Pro feature.')
+      return
+    }
+    if (!coreIsPro() && mode !== 'full' && !assigned && (coreLast.core.activeCount || 0) >= (coreLast.core.limit || 5)) {
+      openUpgrade(`Free core control covers ${coreLast.core.limit || 5} apps. Upgrade for unlimited.`)
+      return
+    }
+    const app = (coreLast.apps || []).find(a => a.bundleId === bundleId)
+    const name = row.querySelector('.mem-name').textContent
+    coreBusy = true
+    let res = null
+    try { res = await window.mca.coreSetRule({ bundleId, name, mode, pids: app ? app.pids : [] }) } catch {}
+    coreBusy = false
+    if (!res || !res.ok) {
+      if (res && res.reason === 'pro') openUpgrade('Auto mode is a Pro feature.')
+      else if (res && res.reason === 'limit') openUpgrade(`Free core control covers ${res.limit || 5} apps. Upgrade for unlimited.`)
+      return
+    }
+    setTimeout(loadCore, 250)
+    return
+  }
+
+  const rm = e.target.closest('#coreOverlay .core-x[data-remove]')
+  if (rm && rm.dataset.remove && !coreBusy) {
+    const bundleId = rm.dataset.remove
+    const app = (coreLast.apps || []).find(a => a.bundleId === bundleId)
+    coreBusy = true
+    try { await window.mca.coreRemoveRule({ bundleId, pids: app ? app.pids : [] }) } catch {}
+    coreBusy = false
+    setTimeout(loadCore, 250)
+  }
+})
+
+async function toggleCoreMaster(e) {
+  if (e) e.preventDefault()
+  if (!coreIsPro()) {
+    openUpgrade('“Auto for background apps” is a Pro feature.')
+    return
+  }
+  const box = $('coreMasterCheckbox')
+  // A checkbox's pre-click activation has already flipped `checked` before
+  // this handler runs. preventDefault() above means we own the final state,
+  // so the flipped value IS what the user asked for.
+  const want = box.checked
+  let res = null
+  try { res = await window.mca.coreSetMaster(want) } catch {}
+  if (!res || !res.ok) {
+    if (res && res.reason === 'pro') openUpgrade('“Auto for background apps” is a Pro feature.')
+    box.checked = !want
+    return
+  }
+  box.checked = want
+  setTimeout(loadCore, 300)
+}
+
 // Web Audio: short tick, heavier at the end
 let eggAudioCtx = null;
 function eggTick(final) {
@@ -2394,6 +2685,7 @@ window.mca.onProStatus((pro) => {
   if (pro) {
     $('upgradeBanner').classList.remove('show');
     document.querySelectorAll('[data-pro-lock]').forEach(b => b.style.display = 'none');
+    if (coreLast) renderCore();
   } else {
     $('upgradeBanner').classList.add('show');
   }
