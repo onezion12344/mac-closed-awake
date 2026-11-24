@@ -757,6 +757,37 @@
     border-color: transparent;
     font-weight: 600;
   }
+  /* Search sits above the list in both panels. type="search" gives the
+     native clear affordance, which Chromium draws too dark here — so the
+     cancel button is restyled rather than hidden. */
+  .mem-search {
+    width: 100%;
+    flex: 0 0 auto;
+    margin: 0 0 10px;
+    padding: 7px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--cream);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    outline: none;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .mem-search::placeholder { color: var(--muted-dim); }
+  .mem-search:focus {
+    border-color: rgba(240, 192, 74, 0.45);
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .mem-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    width: 8px;
+    height: 8px;
+    margin-right: 2px;
+    border-radius: 50%;
+    background: var(--muted);
+    cursor: pointer;
+  }
   .mem-list {
     flex: 1 1 auto;
     min-height: 80px;
@@ -1046,6 +1077,7 @@
   .mem-caption,
   .mem-note,
   .mem-filters,
+  .mem-search,
   .mem-foot,
   .mem-purge-note { flex: 0 0 auto; }
   .overlay-card p {
@@ -1495,6 +1527,8 @@
       <button class="mem-filter" data-min="1024">&ge;1 GB</button>
     </div>
 
+    <input class="mem-search" id="memSearch" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" oninput="onMemSearch(this.value)" onkeydown="onSearchKey(event, this)">
+
     <div class="mem-list" id="memList"><div class="mem-empty">Reading&hellip;</div></div>
 
     <div class="mem-foot">
@@ -1536,6 +1570,8 @@
       <button class="mem-filter" data-filter="assigned">assigned</button>
       <button class="mem-filter" data-filter="background">background</button>
     </div>
+
+    <input class="mem-search" id="coreSearch" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" oninput="onCoreSearch(this.value)" onkeydown="onSearchKey(event, this)">
 
     <div class="mem-list" id="coreList"><div class="mem-empty">Reading&hellip;</div></div>
 
@@ -2179,6 +2215,7 @@ function closeCleanup() {
 // ── Memory panel ──
 let memTimer = null
 let memMin = 0        // filter threshold in MB
+let memQuery = ''     // lowercased search text, applied on top of memMin
 let memBusy = false   // an action is in flight — don't repaint under the click
 let memLast = null    // last snapshot, kept so a slow refresh never blanks the list
 const memEntered = new Set()  // rows that already played their entrance
@@ -2230,6 +2267,17 @@ document.addEventListener('click', (e) => {
 })
 
 document.addEventListener('keydown', (e) => {
+  // ⌘F focuses the search box of whichever panel is open. There is no menu
+  // accelerator for it, so the default has nothing useful to do here.
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+    const overlay = document.querySelector('.overlay.show')
+    const input = overlay && overlay.querySelector('.mem-search')
+    if (!input) return
+    e.preventDefault()
+    input.focus()
+    input.select()
+    return
+  }
   if (e.key !== 'Escape') return
   // Topmost first. DOM order handles equal z-index; the licence overlay is
   // raised above the others so it must be compared by z-index, not position.
@@ -2250,6 +2298,27 @@ function syncFilterChips() {
   document.querySelectorAll('#memFilters .mem-filter').forEach(b => {
     b.classList.toggle('on', parseInt(b.dataset.min, 10) === memMin)
   })
+}
+
+// Search in both panels is a pure view filter: it never changes what is
+// enforced, only what is drawn. Esc clears the box before it can close the
+// panel (stopPropagation keeps the document handler from seeing it).
+function onMemSearch(v) {
+  memQuery = String(v || '').trim().toLowerCase()
+  renderMemory()
+}
+
+function onCoreSearch(v) {
+  coreQuery = String(v || '').trim().toLowerCase()
+  renderCore()
+}
+
+function onSearchKey(e, input) {
+  if (e.key !== 'Escape' || !input.value) return
+  e.stopPropagation()
+  input.value = ''
+  input.dispatchEvent(new Event('input'))
+  input.blur()
 }
 
 async function loadMemory() {
@@ -2298,12 +2367,14 @@ function renderMemory() {
 
   // Frozen rows always stay visible whatever the filter says, or you could
   // lose the only button that thaws them.
-  const rows = all.filter(a => a.memMB >= memMin || a.frozen || a.partial)
+  const rows = all.filter(a =>
+    (a.memMB >= memMin || a.frozen || a.partial) &&
+    (!memQuery || a.name.toLowerCase().includes(memQuery)))
   const list = $('memList')
   // Repainting every 6s must not yank the list back to the top mid-read.
   const keepScroll = list.scrollTop
   if (!rows.length) {
-    list.innerHTML = `<div class="mem-empty">Nothing above ${fmtMem(memMin)}.</div>`
+    list.innerHTML = `<div class="mem-empty">${memQuery ? 'No apps match your search.' : `Nothing above ${fmtMem(memMin)}.`}</div>`
   } else {
     const maxMB = Math.max(1, ...all.map(a => a.memMB))
     list.innerHTML = rows.map(a => {
@@ -2429,6 +2500,7 @@ if (window.mca && window.mca.onMemRefresh) {
 let coreLast = null
 let coreTimer = null
 let coreFilter = 'all'
+let coreQuery = ''
 let coreBusy = false
 
 function coreIsPro() {
@@ -2481,6 +2553,12 @@ function renderCore() {
 
   const all = (coreLast.apps || []).filter(a => a.kind === 'app')
   const rows = all.filter(a => {
+    // Search matches the display name or the bundle id — typing "com.foo"
+    // or just the app's name both find the row.
+    if (coreQuery) {
+      const hay = `${a.name || ''} ${a.bundleId || ''}`.toLowerCase()
+      if (!hay.includes(coreQuery)) return false
+    }
     if (coreFilter === 'assigned') return rules.has(a.bundleId)
     if (coreFilter === 'background') return a.bundleId !== coreLast.front
     return true
@@ -2493,7 +2571,7 @@ function renderCore() {
   const list = $('coreList')
   const keepScroll = list.scrollTop
   if (!rows.length) {
-    list.innerHTML = `<div class="mem-empty">${coreFilter === 'assigned' ? 'No apps assigned yet.' : 'Nothing here.'}</div>`
+    list.innerHTML = `<div class="mem-empty">${coreQuery ? 'No apps match your search.' : coreFilter === 'assigned' ? 'No apps assigned yet.' : 'Nothing here.'}</div>`
   } else {
     list.innerHTML = rows.map(a => {
       const rule = rules.get(a.bundleId)
