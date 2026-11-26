@@ -26,7 +26,9 @@ contextBridge.exposeInMainWorld('mca', {
   memPurge: () => ipcRenderer.invoke('mem-purge'),
   coreSetRule: (payload) => ipcRenderer.invoke('core-set-rule', payload),
   coreRemoveRule: (payload) => ipcRenderer.invoke('core-remove-rule', payload),
-  coreSetMaster: (enabled) => ipcRenderer.invoke('core-set-master', enabled),
+  sysInfo: () => ipcRenderer.invoke('sys-info'),
+  getSettings: () => ipcRenderer.invoke('get-settings'),
+  setSetting: (key, value) => ipcRenderer.invoke('set-setting', key, value),
   onTick: (fn) => ipcRenderer.on('tick', (_, n) => fn(n)),
   onRestored: (fn) => ipcRenderer.on('restored', () => fn()),
   onHelperNeeded: (fn) => ipcRenderer.on('helper-needed', () => fn()),
@@ -34,4 +36,5 @@ contextBridge.exposeInMainWorld('mca', {
   onLowPowerStatus: (fn) => ipcRenderer.on('low-power-status', (_, p) => fn(p)),
   onMemRefresh: (fn) => ipcRenderer.on('mem-refresh', () => fn()),
   onCleanupItem: (fn) => ipcRenderer.on('cleanup-item', (_, item) => fn(item)),
+  onAnimState: (fn) => ipcRenderer.on('anim-state', (_, s) => fn(s)),
 })

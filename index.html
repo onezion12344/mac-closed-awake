@@ -1422,6 +1422,141 @@
     100% { transform: scale(1); }
   }
 
+  /* ── Animation policy ──
+     main.js decides (focus / visibility / user setting) and flips this one
+     attribute. Pausing is a play-state change, so nothing reflows and the
+     view looks identical the instant it resumes. */
+  body[data-anim-paused="1"] *,
+  body[data-anim-paused="1"] *::before,
+  body[data-anim-paused="1"] *::after {
+    animation-play-state: paused !important;
+  }
+
+  /* Three-way segmented control (animation policy). */
+  .seg-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 16px;
+    padding: 10px 13px;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .seg-text { flex: 1; min-width: 0; }
+  .seg {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 3px;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid var(--border);
+  }
+  .seg-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .seg-btn:hover { color: var(--cream); }
+  .seg-btn.on {
+    background: var(--gradient);
+    color: var(--bg);
+    font-weight: 700;
+  }
+  .seg-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+  /* Sort switch for the memory/CPU list. */
+  .mem-sortrow {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: center;
+    margin: -2px 0 10px;
+  }
+  .mem-sort-note {
+    position: absolute;
+    right: 0;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--muted-dim);
+    white-space: nowrap;
+  }
+
+  /* Disk-pressure strip. Only rendered at ≥90% — a permanently visible warning
+     becomes furniture and stops being read. */
+  .disk-warn {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 10px;
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: rgba(232, 147, 90, 0.12);
+    border: 1px solid rgba(232, 147, 90, 0.32);
+    color: var(--orange);
+    font-size: 10.5px;
+    line-height: 1.5;
+    text-align: left;
+  }
+  .disk-warn b { color: #f2b184; }
+
+  /* Sleep-blocker rows (read-only). */
+  .assert-list {
+    flex: 1 1 auto;
+    min-height: 80px;
+    max-height: 300px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    text-align: left;
+    margin: 0 0 10px;
+    padding-right: 6px;
+  }
+  .assert-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 11px;
+    margin-bottom: 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .assert-main { flex: 1; min-width: 0; }
+  .assert-name {
+    font-size: 12px;
+    color: var(--cream);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .assert-sub {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .assert-kind {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 8.5px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--gold);
+    white-space: nowrap;
+  }
+  .assert-kind.display { color: var(--orange); }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.001ms !important;
@@ -1522,10 +1657,18 @@
 
     <div class="mem-filters" id="memFilters">
       <button class="mem-filter" data-min="0">all</button>
-      <button class="mem-filter" data-min="200">&ge;200 MB</button>
-      <button class="mem-filter" data-min="500">&ge;500 MB</button>
-      <button class="mem-filter" data-min="1024">&ge;1 GB</button>
+      <button class="mem-filter" data-min="200">&ge;200 MB RAM</button>
+      <button class="mem-filter" data-min="500">&ge;500 MB RAM</button>
+      <button class="mem-filter" data-min="1024">&ge;1 GB RAM</button>
     </div>
+
+    <div class="mem-sortrow" id="memSortRow">
+      <button class="mem-filter on" data-sort="mem" onclick="setMemSort('mem')">By memory</button>
+      <button class="mem-filter" data-sort="cpu" onclick="setMemSort('cpu')">By CPU</button>
+      <span class="mem-sort-note" id="memSortNote"></span>
+    </div>
+
+    <div class="disk-warn" id="memDiskWarn" style="display:none"></div>
 
     <input class="mem-search" id="memSearch" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" oninput="onMemSearch(this.value)" onkeydown="onSearchKey(event, this)">
 
@@ -1543,6 +1686,30 @@
   </div>
 </div>
 
+<!-- Sleep blockers: read-only audit of what holds a power assertion -->
+<div class="overlay" id="assertOverlay">
+  <div class="overlay-card" style="max-width: 520px; text-align: left;">
+    <div style="font-size:24px;margin-bottom:6px;text-align:center">&#9203;</div>
+    <h2 style="text-align:center">What keeps this Mac awake</h2>
+
+    <div class="mem-note">
+      <b>An assertion belongs to the process that took it.</b> macOS does not let
+      another app release it, so these rows are a list, not a set of switches.
+      Quit the holder &mdash; or use its own setting &mdash; to let go.
+      <span class="mem-note-sub" id="assertThermal">Thermal state: reading&hellip;</span>
+    </div>
+
+    <div class="assert-list" id="assertList"><div class="mem-empty">Reading&hellip;</div></div>
+
+    <div class="mem-foot">
+      <button class="mem-mini" onclick="loadAssertions()">Refresh</button>
+    </div>
+    <div style="text-align:center">
+      <a href="#" onclick="closeAssertions()" style="font-size:11px;color:rgba(245,238,218,0.4);text-decoration:none">Close</a>
+    </div>
+  </div>
+</div>
+
 <!-- Core control: per-app E-core scheduling (taskpolicy -b) -->
 <div class="overlay" id="coreOverlay">
   <div class="overlay-card" style="max-width: 580px; text-align: left;">
@@ -1553,15 +1720,12 @@
       <b>Eco keeps an app on the efficiency cores.</b> It is a scheduler bias,
       not a hard pin &mdash; macOS can still use P-cores when it wants.
       <b>Full</b> means the OS default; macOS has no way to force P-cores.
-      <span class="mem-note-sub">Rules are re-applied when an app relaunches,
-      and everything is restored when this app quits.</span>
+      <span class="mem-note-sub">Pick by how the app behaves: <b>Eco</b> &mdash;
+      mostly in the background; <b>Full</b> &mdash; almost always in front;
+      <b>Auto</b> &mdash; you switch to and from it all day. Rules are
+      re-applied when an app relaunches, and everything is restored when this
+      app quits.</span>
     </div>
-
-    <label class="egg-row" title="Apps without a rule run Eco whenever they are not frontmost">
-      <input type="checkbox" id="coreMasterCheckbox" onclick="toggleCoreMaster(event)">
-      <div class="egg-toggle"></div>
-      <div class="egg-label">Auto for background apps <span class="pro-tag" data-pro-lock>&#128274; PRO</span></div>
-    </label>
 
     <div class="core-quota" id="coreQuota">reading&hellip;</div>
 
@@ -1681,6 +1845,27 @@
       </div>
     </label>
 
+    <div class="seg-row" role="group" aria-label="Animation policy">
+      <div class="seg-text">
+        <div class="lpm-label">Window animations</div>
+        <div class="lpm-desc">The endless CSS loops cost GPU time on a fanless Mac</div>
+      </div>
+      <div class="seg" id="animSeg">
+        <button class="seg-btn" data-policy="strict" onclick="setAnimPolicy('strict')" title="Animate only while this window has keyboard focus">Focused</button>
+        <button class="seg-btn" data-policy="visible" onclick="setAnimPolicy('visible')" title="Keep animating whenever the window is on screen — a Stage Manager thumbnail counts">On screen</button>
+        <button class="seg-btn" data-policy="always" onclick="setAnimPolicy('always')" title="Never pause">Always</button>
+      </div>
+    </div>
+
+    <label class="lpm-row" id="thermalGuardRow" onclick="toggleThermalGuard(event)">
+      <input type="checkbox" id="thermalGuardCheckbox">
+      <div class="lpm-toggle"></div>
+      <div class="lpm-info">
+        <div class="lpm-label">Thermal guard</div>
+        <div class="lpm-desc">When the chip reports thermal pressure, move the top background CPU users to E-cores until it clears</div>
+      </div>
+    </label>
+
     <div id="batteryWarn" style="display:none;width:100%;margin-bottom:16px;padding:10px 14px;border-radius:12px;background:rgba(232,147,90,0.10);border:1px solid rgba(232,147,90,0.30);font-size:11px;line-height:1.5;color:#e8935a"></div>
 
     <div class="upgrade-banner" id="upgradeBanner" onclick="openUpgrade()">
@@ -1730,10 +1915,13 @@
     </label>
 
     <button class="cleanup-btn" onclick="openCleanup()">&#129529; &nbsp;Free up disk space…</button>
+    <div class="lpm-hint" id="diskHint" style="display:none;margin:-8px 0 10px;text-align:center"></div>
 
     <button class="cleanup-btn" onclick="openMemory()">&#10052; &nbsp;Memory &amp; frozen apps&hellip;</button>
 
     <button class="cleanup-btn" onclick="openCore()">&#9881; &nbsp;Core control&hellip;</button>
+
+    <button class="cleanup-btn" onclick="openAssertions()">&#9203; &nbsp;What keeps it awake&hellip;</button>
 
     <div class="footer">
       <span id="appVersion">MacClosedAwake</span> &mdash; <a href="#" onclick="openUpgrade()">Upgrade</a>
@@ -1897,6 +2085,70 @@ async function toggleRestoreWindow(e) {
   const r = await window.mca.setRestoreWindow(want)
   if (r.ok) checkbox.checked = r.enabled
   else checkbox.checked = !want
+}
+
+// Animation policy: the loops in this window cost GPU time even when the
+// panel is just sitting there. main.js owns the decision and pushes it down;
+// this only records the preference.
+function renderAnimPolicy(policy) {
+  document.querySelectorAll('#animSeg .seg-btn').forEach(b => {
+    b.classList.toggle('on', b.dataset.policy === policy)
+    b.setAttribute('aria-pressed', b.dataset.policy === policy ? 'true' : 'false')
+  })
+}
+
+async function setAnimPolicy(policy) {
+  const r = await window.mca.setSetting('animationPolicy', policy)
+  if (r && r.ok) renderAnimPolicy(policy)
+}
+
+async function toggleThermalGuard(e) {
+  if (e) e.preventDefault()
+  const checkbox = $('thermalGuardCheckbox')
+  const want = !checkbox.checked
+  const r = await window.mca.setSetting('thermalGuard', want)
+  if (r && r.ok) checkbox.checked = want
+  else checkbox.checked = !want
+}
+
+async function loadAppSettings() {
+  if (!window.mca || !window.mca.getSettings) return
+  let s = null
+  try { s = await window.mca.getSettings() } catch {}
+  if (!s) return
+  renderAnimPolicy(s.animationPolicy || 'strict')
+  $('thermalGuardCheckbox').checked = s.thermalGuard !== false
+}
+
+// Apply the pause flag main.js computed. `strict` pauses whenever this window
+// is not focused *and* whenever it is invisible; `visible` only on hidden or
+// minimised (a Stage Manager thumbnail keeps animating); `always` never.
+function applyAnimState(s) {
+  if (!s) return
+  document.body.dataset.animPaused = s.pause ? '1' : '0'
+  document.documentElement.dataset.animPolicy = s.policy || 'strict'
+  renderAnimPolicy(s.policy || 'strict')
+}
+
+if (window.mca && window.mca.onAnimState) window.mca.onAnimState(applyAnimState)
+
+// Disk pressure on the main page, where the cleanup button is. One read at
+// startup rather than a timer: free space does not move by the minute, and a
+// line that changes under the cursor is noise.
+async function refreshDiskHint() {
+  if (!window.mca || !window.mca.sysInfo) return
+  let r = null
+  try { r = await window.mca.sysInfo() } catch {}
+  const el = $('diskHint')
+  const d = r && r.ok ? r.disk : null
+  if (!el) return
+  if (d && d.usedPct >= 90) {
+    el.style.display = ''
+    el.style.color = d.usedPct >= 95 ? 'var(--orange)' : 'var(--gold)'
+    el.textContent = `Disk ${d.usedPct}% full — ${d.freeGB} GB free of ${d.totalGB} GB. macOS slows down below 10% free.`
+  } else {
+    el.style.display = 'none'
+  }
 }
 
 async function start(secs) {
@@ -2216,6 +2468,7 @@ function closeCleanup() {
 let memTimer = null
 let memMin = 0        // filter threshold in MB
 let memQuery = ''     // lowercased search text, applied on top of memMin
+let memSort = 'mem'   // 'mem' | 'cpu' — same rows, different question
 let memBusy = false   // an action is in flight — don't repaint under the click
 let memLast = null    // last snapshot, kept so a slow refresh never blanks the list
 const memEntered = new Set()  // rows that already played their entrance
@@ -2250,6 +2503,7 @@ const DISMISSIBLE_OVERLAYS = {
   cleanupOverlay: closeCleanup,
   licenseOverlay: closeLicense,
   nuclearOverlay: closeNuclear,
+  assertOverlay: closeAssertions,
 }
 
 function dismissOverlay(el) {
@@ -2298,6 +2552,15 @@ function syncFilterChips() {
   document.querySelectorAll('#memFilters .mem-filter').forEach(b => {
     b.classList.toggle('on', parseInt(b.dataset.min, 10) === memMin)
   })
+  document.querySelectorAll('#memSortRow .mem-filter').forEach(b => {
+    b.classList.toggle('on', b.dataset.sort === memSort)
+  })
+}
+
+function setMemSort(kind) {
+  memSort = kind === 'cpu' ? 'cpu' : 'mem'
+  syncFilterChips()
+  renderMemory()
 }
 
 // Search in both panels is a pure view filter: it never changes what is
@@ -2365,6 +2628,29 @@ function renderMemory() {
     `compressor ${gb(s.compressorMB)} GB · swap ${gb(s.swapUsedMB)} GB · ` +
     `unused ${s.unusedMB == null ? '?' : Math.round(s.unusedMB)} MB (normal — macOS keeps RAM full)`
 
+  // Heat: instantaneous CPU summed across every grouped process, in cores.
+  // r.cpuExact is false on the very first sample, where the only number
+  // available is a lifetime average — say so rather than pass it off.
+  const totalCpu = all.reduce((n, a) => n + (a.cpu || 0), 0)
+  $('memSortNote').textContent =
+    `~${(totalCpu / 100).toFixed(1)} cores busy${r.cpuExact === false ? ' (avg so far)' : ''}`
+
+  // Disk pressure. 90% is where macOS itself starts to slow down and APFS
+  // cannot keep copy-on-write headroom for snapshots — worth a warning, but
+  // below that it is just a number nobody reads.
+  const disk = s.disk || null
+  const diskWarn = $('memDiskWarn')
+  if (disk && disk.usedPct >= 90) {
+    diskWarn.style.display = ''
+    diskWarn.innerHTML =
+      `<span>&#9888;</span><span>Disk <b>${disk.usedPct}% full</b> — ` +
+      `${disk.freeGB} GB free of ${disk.totalGB} GB. Below ~10% free, APFS snapshot ` +
+      `headroom runs out and every write slows down. ` +
+      `<a href="#" style="color:inherit;font-weight:700" onclick="event.preventDefault();closeMemory();openCleanup()">Free up disk space</a>.</span>`
+  } else {
+    diskWarn.style.display = 'none'
+  }
+
   // Frozen rows always stay visible whatever the filter says, or you could
   // lose the only button that thaws them.
   const rows = all.filter(a =>
@@ -2376,9 +2662,13 @@ function renderMemory() {
   if (!rows.length) {
     list.innerHTML = `<div class="mem-empty">${memQuery ? 'No apps match your search.' : `Nothing above ${fmtMem(memMin)}.`}</div>`
   } else {
-    const maxMB = Math.max(1, ...all.map(a => a.memMB))
-    list.innerHTML = rows.map(a => {
-      const width = Math.max(2, Math.round((a.memMB / maxMB) * 100))
+    // Two readings of the same list: what is eating RAM, and what is making
+    // heat. The bar follows whichever question is being asked.
+    const metric = a => memSort === 'cpu' ? (a.cpu || 0) : a.memMB
+    const maxMetric = Math.max(1, ...all.map(metric))
+    const sorted = rows.slice().sort((a, b) => metric(b) - metric(a))
+    list.innerHTML = sorted.map(a => {
+      const width = Math.max(2, Math.round((metric(a) / maxMetric) * 100))
       const badges =
         (a.frozen ? '<span class="mem-badge">frozen</span>' : '') +
         (a.partial ? '<span class="mem-badge warn">partial</span>' : '') +
@@ -2520,6 +2810,72 @@ function closeCore() {
   if (coreTimer) { clearInterval(coreTimer); coreTimer = null }
 }
 
+// ── Sleep blockers ──
+// A list of who holds a power assertion, not a set of switches: macOS gives an
+// app no way to release another process's assertion, so the UI must not imply
+// otherwise. Read on open, and manually refreshed — assertions change on the
+// scale of app launches, not seconds.
+const THERMAL_TEXT = {
+  nominal: 'nominal — no thermal pressure',
+  fair: 'fair — slightly warm',
+  serious: 'serious — macOS is throttling',
+  critical: 'critical — heavy throttling',
+  unknown: 'unavailable on this Mac',
+}
+const ASSERT_KIND_LABEL = {
+  PreventUserIdleSystemSleep: 'system sleep',
+  NoIdleSleepAssertion: 'system sleep',
+  PreventUserIdleDisplaySleep: 'display sleep',
+  PreventSystemSleep: 'sleep (forced)',
+}
+
+async function openAssertions() {
+  $('assertOverlay').classList.add('show')
+  $('assertList').innerHTML = '<div class="mem-empty">Reading…</div>'
+  loadAssertions()
+}
+
+function closeAssertions() {
+  $('assertOverlay').classList.remove('show')
+}
+
+async function loadAssertions() {
+  if (!window.mca || !window.mca.sysInfo) return
+  let r = null
+  try { r = await window.mca.sysInfo() } catch {}
+  if (!r || !r.ok) {
+    $('assertList').innerHTML = '<div class="mem-empty">Could not read power assertions.</div>'
+    return
+  }
+  const thermal = THERMAL_TEXT[r.thermal] || r.thermal
+  $('assertThermal').textContent = `Thermal state: ${thermal}` +
+    (r.disk ? ` · disk ${r.disk.usedPct}% full` : '')
+
+  const rows = r.assertions || []
+  if (!rows.length) {
+    $('assertList').innerHTML = '<div class="mem-empty">Nothing is holding a sleep assertion right now.</div>'
+    return
+  }
+  rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.pid - b.pid)
+  $('assertList').innerHTML = rows.map(h => {
+    const kind = ASSERT_KIND_LABEL[h.kind] || h.kind
+    const isDisplay = h.kind === 'PreventUserIdleDisplaySleep'
+    return `<div class="assert-row">
+      <div class="assert-main">
+        <div class="assert-name">${escapeHtml(h.name)}</div>
+        <div class="assert-sub">pid ${h.pid} &nbsp;·&nbsp; held ${h.held} &nbsp;·&nbsp; ${escapeHtml(h.reason || 'no reason given')}</div>
+      </div>
+      <span class="assert-kind${isDisplay ? ' display' : ''}">${kind}</span>
+    </div>`
+  }).join('')
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 async function loadCore() {
   if (!window.mca || !window.mca.memList) return
   let r = null
@@ -2538,8 +2894,6 @@ function renderCore() {
   const rules = new Map((c.rules || []).map(r => [r.bundleId, r]))
   const pro = coreIsPro()
 
-  const master = $('coreMasterCheckbox')
-  if (master) master.checked = c.masterAuto === true
   document.querySelectorAll('#coreOverlay [data-pro-lock]').forEach(el => {
     el.style.display = pro ? 'none' : ''
   })
@@ -2647,28 +3001,6 @@ document.addEventListener('click', async (e) => {
     setTimeout(loadCore, 250)
   }
 })
-
-async function toggleCoreMaster(e) {
-  if (e) e.preventDefault()
-  if (!coreIsPro()) {
-    openUpgrade('“Auto for background apps” is a Pro feature.')
-    return
-  }
-  const box = $('coreMasterCheckbox')
-  // A checkbox's pre-click activation has already flipped `checked` before
-  // this handler runs. preventDefault() above means we own the final state,
-  // so the flipped value IS what the user asked for.
-  const want = box.checked
-  let res = null
-  try { res = await window.mca.coreSetMaster(want) } catch {}
-  if (!res || !res.ok) {
-    if (res && res.reason === 'pro') openUpgrade('“Auto for background apps” is a Pro feature.')
-    box.checked = !want
-    return
-  }
-  box.checked = want
-  setTimeout(loadCore, 300)
-}
 
 // Web Audio: short tick, heavier at the end
 let eggAudioCtx = null;
@@ -2779,6 +3111,8 @@ window.mca.status().then(s => {
   $('keepDisplayCheckbox').checked = s.keepDisplayAwake !== false; // default on
   $('sleepGraceCheckbox').checked = s.sleepGrace !== false; // default on
   $('restoreWindowCheckbox').checked = s.windowRestored !== false; // default on
+  loadAppSettings();
+  refreshDiskHint();
   eggEnabled = localStorage.getItem('mca.egg') === '1';
   $('eggCheckbox').checked = eggEnabled;
   showBatteryWarning(s);

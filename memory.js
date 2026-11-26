@@ -206,39 +206,76 @@ function selfProtectionSet() {
 }
 
 // ── Snapshot ──
+
+// `ps -o pcpu` is a LIFETIME average, so an app that spiked an hour ago reads
+// high forever and a fresh burst reads low. A heat view needs "who is burning
+// CPU now", which requires two cumulative samples. The first call has nothing
+// to subtract, so it falls back to the lifetime value and says so via
+// `cpuExact: false`.
+let lastCpuSample = null
+
+// "MM:SS.ss", "HH:MM:SS" or "D-HH:MM:SS" — the three forms ps emits.
+function cpuSeconds(tok) {
+  const m = String(tok || '').match(/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/)
+  if (!m) return null
+  const d = parseInt(m[1] || '0', 10)
+  const h = parseInt(m[2] || '0', 10)
+  const mi = parseInt(m[3], 10)
+  const s = parseFloat(m[4])
+  return d * 86400 + h * 3600 + mi * 60 + s
+}
+
 async function collect() {
   const [psR, memMap, hpR, swapR, phys] = await Promise.all([
-    execFileAsync('ps', ['-Ao', 'pid=,pcpu=,state=,comm='], { maxBuffer: 32 * 1024 * 1024 }),
+    execFileAsync('ps', ['-Ao', 'pid=,pcpu=,time=,state=,comm='], { maxBuffer: 32 * 1024 * 1024 }),
     footprintMap(),
     execFileAsync('memory_pressure', ['-Q']).catch(() => ({ stdout: '' })),
     execFileAsync('sysctl', ['-n', 'vm.swapusage']).catch(() => ({ stdout: '' })),
     vmStatMem(),
   ])
 
+  const prev = lastCpuSample
+  const now = Date.now()
+  const sample = { t: now, cpu: new Map() }
+  const dtSec = prev ? (now - prev.t) / 1000 : 0
+
   const mine = selfProtectionSet()
   const groups = new Map()
 
   for (const line of psR.stdout.split('\n')) {
-    const m = line.trim().match(/^(\d+)\s+([\d.]+)\s+(\S+)\s+(.*)$/)
+    const m = line.trim().match(/^(\d+)\s+([\d.]+)\s+(\S+)\s+(\S+)\s+(.*)$/)
     if (!m) continue
     const pid = parseInt(m[1], 10)
     if (pid <= 1 || mine.has(pid)) continue
 
     // proc_pidpath is authoritative; ps's comm sometimes carries no path at all.
-    const label = labelFor(memMap.get(pid)?.path || m[4])
+    const label = labelFor(memMap.get(pid)?.path || m[5])
     if (!label) continue
+
+    // Instantaneous when we have a previous sample, lifetime otherwise.
+    let cpu = parseFloat(m[2]) || 0
+    const cum = cpuSeconds(m[3])
+    if (cum != null) {
+      sample.cpu.set(pid, cum)
+      if (prev && dtSec > 0.2) {
+        const before = prev.cpu.get(pid)
+        // A missing/negative delta means pid reuse or a counter reset; the
+        // lifetime average is the safer answer for that one sample.
+        if (before != null && cum >= before) cpu = ((cum - before) / dtSec) * 100
+      }
+    }
 
     if (!groups.has(label.name)) {
       groups.set(label.name, { name: label.name, kind: label.kind, pids: [], cpu: 0, memMB: 0, stopped: 0, eco: 0, knownPrio: 0, total: 0 })
     }
     const g = groups.get(label.name)
     g.pids.push(pid)
-    g.cpu += parseFloat(m[2]) || 0
+    g.cpu += cpu
     g.memMB += memMap.get(pid)?.memMB || 0
     g.total += 1
     // Trust the kernel state over our own bookkeeping: `ps` shows T for
     // stopped, and it stays right even if something else froze or resumed it.
-    if (m[3].startsWith('T') || memMap.get(pid)?.stopped) g.stopped += 1
+    if (m[4].startsWith('T') || memMap.get(pid)?.stopped) g.stopped += 1
     // pti_priority from the probe: 4 under taskpolicy -b. Mixed helpers make
     // the row "partial" rather than claiming the whole app is on E-cores.
     const pri = memMap.get(pid)?.pri
@@ -247,6 +284,7 @@ async function collect() {
       if (pri <= 5) g.eco += 1
     }
   }
+  lastCpuSample = sample
 
   const apps = [...groups.values()]
     .map(g => ({
@@ -254,7 +292,7 @@ async function collect() {
       kind: g.kind,
       memMB: Math.round(g.memMB),
       memPct: Math.round((g.memMB / totalRAMMB()) * 1000) / 10,
-      cpu: Math.round(g.cpu * 10) / 10,
+      cpu: Math.round(Math.max(0, g.cpu) * 10) / 10,
       procs: g.total,
       pids: g.pids,
       frozen: g.stopped > 0 && g.stopped === g.total,
@@ -269,13 +307,32 @@ async function collect() {
 
   return {
     apps,
+    cpuExact: !!prev,
     system: {
       totalRAMMB: totalRAMMB(),
       pressureFreePct: free ? parseFloat(free[1]) : null,
       swapUsedMB: swap ? Math.round(parseFloat(swap[2])) : null,
       swapTotalMB: swap ? Math.round(parseFloat(swap[1])) : null,
+      disk: diskUsage(),
       ...phys,
     },
+  }
+}
+
+// A near-full APFS volume makes the whole system do extra work (cache eviction,
+// FileProvider re-scans), which shows up as heat nobody can attribute.
+function diskUsage() {
+  try {
+    const s = fs.statfsSync('/System/Volumes/Data')
+    const total = s.blocks * s.bsize
+    const free = s.bavail * s.bsize
+    return {
+      totalGB: Math.round(total / 1073741824),
+      freeGB: Math.round(free / 1073741824 * 10) / 10,
+      usedPct: Math.round((1 - free / total) * 100),
+    }
+  } catch {
+    return null
   }
 }
 
@@ -406,4 +463,41 @@ async function purgeCaches() {
   }
 }
 
-module.exports = { init, collect, freeze, thaw, thawAll, frozenNames, purgeCaches, isPauseable, parseMemToken, labelFor, ensureProbe }
+// `pmset -g assertions` is the only public view of who is keeping the machine
+// awake. It is read-only on purpose: an assertion belongs to its holder, and
+// nothing outside that process can release it. Showing the list is the honest
+// feature; pretending to "release" someone else's assertion would be a lie.
+async function sleepAssertions() {
+  let out = ''
+  try {
+    out = (await execFileAsync('pmset', ['-g', 'assertions'], { timeout: 10000 })).stdout
+  } catch {
+    return []
+  }
+  const holders = []
+  // NoIdleSleepAssertion is the older name for the same thing
+  // PreventUserIdleSystemSleep does — pmset prints it for Electron apps that
+  // call IOPMAssertionCreate with kIOPMAssertionTypeNoIdleSleep.
+  const re = /^\s*pid\s+(\d+)\(([^)]*)\):\s+\[[^\]]*\]\s+(\d+:\d+:\d+)\s+(PreventUserIdleSystemSleep|PreventUserIdleDisplaySleep|PreventSystemSleep|NoIdleSleepAssertion)\s+named:\s+"([^"]*)"/gm
+  let m
+  while ((m = re.exec(out))) {
+    holders.push({
+      pid: parseInt(m[1], 10),
+      name: m[2],
+      held: m[3],
+      kind: m[4],
+      reason: m[5],
+    })
+  }
+  // One row per process+kind: macOS lists each assertion separately, but a user
+  // reading this wants "caffeinate has held a system-sleep assertion for 4 days".
+  const seen = new Set()
+  return holders.filter(h => {
+    const k = `${h.pid}:${h.kind}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
+module.exports = { init, collect, sleepAssertions, freeze, thaw, thawAll, frozenNames, purgeCaches, isPauseable, parseMemToken, labelFor, ensureProbe, diskUsage }

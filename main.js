@@ -1204,7 +1204,7 @@ function memRecentApps() {
 
 ipcMain.handle('mem-list', async () => {
   try {
-    const [{ apps, system }, la] = await Promise.all([
+    const [{ apps, system, cpuExact }, la] = await Promise.all([
       memCollect(),
       core.listApps().catch(() => ({ apps: [], front: null })),
     ])
@@ -1215,6 +1215,9 @@ ipcMain.handle('mem-list', async () => {
       ok: true,
       apps,
       system,
+      // false on the very first sample, where the only CPU number available is
+      // a lifetime average. The UI says so instead of pretending it is live.
+      cpuExact,
       frozen: mem.frozenNames(),
       front: la.front,
       core: core.getState({ isPro: loadConfig().isPro === true }),
@@ -1274,12 +1277,137 @@ ipcMain.handle('core-remove-rule', async (_e, payload) => {
   return r
 })
 
-ipcMain.handle('core-set-master', async (_e, enabled) => {
+// ── Animation policy ──
+// The panel is animated with a dozen infinite CSS animations. While it sits on
+// screen that costs ~20% of a core in the GPU process plus a share of
+// WindowServer — on a fanless Air that is real heat for a 83×145 window.
+// Three policies, because "pause" means different things to different people:
+//   strict  — only animate while this window has focus
+//   visible — animate whenever the window is on screen (a Stage Manager
+//             thumbnail counts), pause only when hidden or minimised
+//   always  — never pause
+const { animPolicy, shouldPauseAnimations } = require('./policy')
+
+function pushAnimState() {
+  if (!win || win.isDestroyed()) return
+  try {
+    const policy = animPolicy(loadConfig())
+    const focused = win.isFocused()
+    // On macOS a minimised window still reports isVisible() === true; it is
+    // not on screen by any useful definition, so both readings are required.
+    const visible = win.isVisible() && !win.isMinimized()
+    win.webContents.send('anim-state', {
+      policy, focused, visible,
+      pause: shouldPauseAnimations(policy, focused, visible),
+    })
+  } catch {}
+}
+
+ipcMain.handle('get-settings', () => {
   const cfg = loadConfig()
-  const r = await core.setMaster(enabled === true, { isPro: cfg.isPro === true })
-  if (r.ok) updateTrayMenu()
-  return r
+  return { animationPolicy: animPolicy(cfg), thermalGuard: cfg.thermalGuard !== false }
 })
+
+ipcMain.handle('set-setting', async (_e, key, value) => {
+  const cfg = loadConfig()
+  if (key === 'animationPolicy') {
+    if (!['strict', 'visible', 'always'].includes(value)) return { ok: false, error: 'bad value' }
+    cfg.animationPolicy = value
+  } else if (key === 'thermalGuard') {
+    cfg.thermalGuard = value !== false
+    // Turning the guard off must also undo what it did. thermalStep() returns
+    // before the restore branch when the setting is off, so doing it here is
+    // the only way those pids ever get promoted again.
+    if (cfg.thermalGuard === false && thermalDemoted.size) {
+      const pids = [...thermalDemoted]
+      thermalDemoted.clear()
+      await core.applyPids(pids, 'full', { keep: false })
+    }
+  } else {
+    return { ok: false, error: 'unknown setting' }
+  }
+  saveConfig(cfg)
+  pushAnimState()
+  return { ok: true }
+})
+
+// Read-only view of what is keeping the machine awake, plus disk pressure.
+// Releasing another process's assertion is not possible — only the holder can —
+// so nothing here claims to do it.
+ipcMain.handle('sys-info', async () => {
+  const assertions = await mem.sleepAssertions().catch(() => [])
+  let thermal = 'unknown'
+  try { thermal = powerMonitor.getCurrentThermalState() } catch {}
+  return { ok: true, assertions, thermal, disk: mem.diskUsage() }
+})
+
+// ── Thermal guard ──
+// macOS reports thermal pressure to apps but gives users no lever. At "serious"
+// we demote the biggest background CPU users and undo it when pressure clears.
+// Apps that already carry a rule are left alone: the rule engine owns them.
+const thermalDemoted = new Set()
+let thermalBusy = false
+let thermalNotifiedAt = 0
+
+async function thermalStep() {
+  if (thermalBusy) return
+  const cfg = loadConfig()
+  if (cfg.thermalGuard === false) return
+  let state = 'unknown'
+  try { state = powerMonitor.getCurrentThermalState() } catch { return }
+
+  const hot = state === 'serious' || state === 'critical'
+  if (!hot) {
+    if (!thermalDemoted.size) return
+    thermalBusy = true
+    try {
+      const pids = [...thermalDemoted]
+      thermalDemoted.clear()
+      await core.applyPids(pids, 'full', { keep: false })
+    } finally { thermalBusy = false }
+    return
+  }
+
+  thermalBusy = true
+  try {
+    const [snap, la] = await Promise.all([
+      mem.collect(),
+      core.listApps().catch(() => ({ apps: [], front: null })),
+    ])
+    const frontApp = (la.apps || []).find(a => a.bundleId === la.front)
+    const frontPids = new Set(frontApp ? [frontApp.pid] : [])
+    const ruled = new Set(core.getState({ isPro: true }).rules.map(r => r.bundleId))
+    // Every bundle that maps to any pid we own (main, GPU, renderer, helpers)
+    // is off limits — demoting our own renderer to E-cores to cool the machine
+    // would make the panel lag while the panel is what says it is cooling.
+    const ownPids = new Set(app.getAppMetrics().map(m => m.pid))
+    const victims = (snap.apps || [])
+      .filter(a => !a.frozen && a.cpu >= 8)
+      .filter(a => !a.pids.some(p => frontPids.has(p) || ownPids.has(p)))
+      .filter(a => !ruled.has(core.bundleForPids(a.pids, la.apps)))
+      .slice(0, 3)
+    let moved = 0
+    for (const v of victims) {
+      const fresh = v.pids.filter(p => !thermalDemoted.has(p))
+      if (!fresh.length) continue
+      if (await core.applyPids(fresh, 'eco', { keep: true })) {
+        for (const p of fresh) thermalDemoted.add(p)
+        moved++
+      }
+    }
+    if (moved && Date.now() - thermalNotifiedAt > 300000) {
+      thermalNotifiedAt = Date.now()
+      try {
+        new Notification({
+          title: 'Thermal guard',
+          body: `The chip is thermally limited (${state}). Moved ${moved} background app(s) to efficiency cores.`,
+        }).show()
+      } catch {}
+    }
+  } finally {
+    thermalBusy = false
+  }
+}
 
 // ── Tray ──
 function updateTrayMenu() {
@@ -1372,6 +1500,14 @@ function createWindow() {
   win.on('resize', scheduleSave)
   win.on('move', scheduleSave)
 
+  // Keep the renderer's animation policy in sync. A Stage Manager thumbnail is
+  // still a visible window, so 'visible' keeps animating there and only stops
+  // on hide/minimise — the distinction the user asked for.
+  for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) {
+    win.on(ev, pushAnimState)
+  }
+  win.webContents.on('did-finish-load', pushAnimState)
+
   win.on('close', (e) => {
     if (tray) { e.preventDefault(); win.hide() }
   })
@@ -1424,6 +1560,16 @@ app.whenReady().then(async () => {
   const stale = mem.thawAll()
   if (stale.thawed) logError(`thawed ${stale.thawed} app(s) frozen by a previous run`)
   createWindow()
+  // Thermal guard: cheap when the chip is cool (one state read), and it only
+  // touches processes at 'serious'. The event fires on transitions; the timer
+  // is the fallback for a machine that stays hot without another transition.
+  const thermalTimer = setInterval(() => { thermalStep().catch(() => {}) }, 30000)
+  if (thermalTimer.unref) thermalTimer.unref()
+  try {
+    if (typeof powerMonitor.on === 'function') {
+      powerMonitor.on('thermal-state-change', () => { thermalStep().catch(() => {}) })
+    }
+  } catch {}
   trayTemplate = makeTrayIcon()
   tray = new Tray(trayTemplate)
   tray.setToolTip('MacClosedAwake — Lid closed. Still awake.')

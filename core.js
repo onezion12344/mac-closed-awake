@@ -20,14 +20,21 @@ const execFileAsync = promisify(execFile)
 const MODES = new Set(['full', 'eco', 'auto'])
 const FREE_LIMIT = 5
 const TASKPOLICY = fs.existsSync('/usr/sbin/taskpolicy') ? '/usr/sbin/taskpolicy' : 'taskpolicy'
-const SELF_BUNDLE = 'com.onezion.mac-closed-awake'
 const TICK_MS = 2000
+// Focus changes are the one thing worth reacting to faster than a full tick:
+// a user who clicks an Auto app and finds it still on E-cores for two seconds
+// reads that as a bug. This poll only spawns `lsappinfo front` (~0.2 ms CPU).
+const FOCUS_POLL_MS = 700
 
 let DATA_DIR = null
-let store = { version: 1, masterAuto: false, rules: {} }
+let store = { version: 1, rules: {} }
 let ticking = false
 let controlled = new Map() // bundleId -> { pids: Set<number> } last tick's targets
 let lastApplied = new Map() // pid -> 'eco' | 'full'
+// Pids demoted outside the rule engine (the thermal guard). They hold no rule,
+// so tick would drop them from lastApplied and restoreAll would never promote
+// them on quit — leaving an app stuck on E-cores after this app exits.
+const pinned = new Set()
 
 function init(dir) {
   if (dir) DATA_DIR = dir
@@ -82,7 +89,6 @@ function load() {
     const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'))
     if (raw && typeof raw === 'object') {
       store.version = 1
-      store.masterAuto = raw.masterAuto === true
       store.rules = raw.rules && typeof raw.rules === 'object' ? raw.rules : {}
       // Drop anything an older/hand-edited file could carry.
       for (const [id, r] of Object.entries(store.rules)) {
@@ -90,7 +96,7 @@ function load() {
       }
     }
   } catch {
-    store = { version: 1, masterAuto: false, rules: {} }
+    store = { version: 1, rules: {} }
   }
   return store
 }
@@ -109,6 +115,11 @@ function save() {
 // `lsappinfo list` is one call that returns the front marker, bundle ids,
 // bundle paths, pids and process type for every registered app. No permission
 // prompt, no Accessibility grant.
+//
+// The `(in front)` marker is not trustworthy on its own: two apps can carry it
+// at the same time (a UIElement panel and the real foreground app), and it has
+// been observed missing entirely. The ASN is the stable identity, so we keep it
+// and let the caller resolve the authoritative front app with `lsappinfo front`.
 function parseLsappinfo(text) {
   const apps = []
   let cur = null
@@ -120,16 +131,17 @@ function parseLsappinfo(text) {
   }
 
   for (const line of String(text || '').split('\n')) {
-    const head = line.match(/^\s*\d+\)\s+"(.*)"\s+ASN:[^:]+:(.*)$/)
+    const head = line.match(/^\s*\d+\)\s+"(.*)"\s+ASN:([^:]+):(.*)$/)
     if (head) {
       flush()
       cur = {
         name: head[1],
+        asn: head[2],
         bundleId: null,
         bundlePath: '',
         pid: null,
         type: null,
-        front: /\(in front\)/.test(head[2]),
+        front: /\(in front\)/.test(head[3]),
       }
       continue
     }
@@ -169,11 +181,14 @@ function validateChange({ isPro, mode, existingMode, activeCount }) {
   return { ok: true }
 }
 
-function desiredMode({ ruleMode, masterAuto, isFront }) {
+// The per-app rule is the whole policy. Eco and Full are fixed; Auto follows
+// focus. There is deliberately no global "auto everything" switch: it made the
+// list ambiguous (was a listed app also affected by the master?) and its effect
+// overlapped App Nap's.
+function desiredMode({ ruleMode, isFront }) {
   if (ruleMode === 'eco') return 'eco'
   if (ruleMode === 'full') return 'full'
   if (ruleMode === 'auto') return isFront ? 'full' : 'eco'
-  if (masterAuto) return isFront ? 'full' : 'eco'
   return null
 }
 
@@ -189,17 +204,6 @@ function allowedRuleIds(rules, isPro) {
   return new Set(active)
 }
 
-function eligibleForMaster(app) {
-  if (!app || !app.bundleId) return false
-  if (app.bundleId === SELF_BUNDLE) return false
-  if (app.bundleId.startsWith('com.apple.')) return false
-  if (app.type !== 'Foreground' && app.type !== 'UIElement') return false
-  // Nested helper bundles are part of the outer app, not separate rows.
-  if (/\/Contents\/(Frameworks|Library|XPCServices|PlugIns)\//.test(app.bundlePath || '')) return false
-  if (/ Helper$/.test(app.name || '')) return false
-  return true
-}
-
 // Pick the outermost bundle for a set of pids: the Memory panel groups by
 // outermost `.app`, so its row must map to that same bundle, not a helper.
 function bundleForPids(pids, apps) {
@@ -212,9 +216,33 @@ function bundleForPids(pids, apps) {
 
 // ── Runtime ─────────────────────────────────────────────────────────────────
 
+// `lsappinfo front` returns the ASN of the app that actually holds keyboard
+// focus. This is the authoritative answer; the `(in front)` markers inside
+// `lsappinfo list` are not (see parseLsappinfo).
+async function frontAsn() {
+  try {
+    const { stdout } = await execFileAsync('lsappinfo', ['front'], { timeout: 4000 })
+    const m = String(stdout).match(/ASN:([^:\s]+):/)
+    return m ? m[1] : null
+  } catch {
+    return null
+  }
+}
+
 async function listApps() {
-  const { stdout } = await execFileAsync('lsappinfo', ['list'], { maxBuffer: 32 * 1024 * 1024, timeout: 8000 })
-  return parseLsappinfo(stdout)
+  const [{ stdout }, asn] = await Promise.all([
+    execFileAsync('lsappinfo', ['list'], { maxBuffer: 32 * 1024 * 1024, timeout: 8000 }),
+    frontAsn(),
+  ])
+  const parsed = parseLsappinfo(stdout)
+  if (asn) {
+    const hit = parsed.apps.find(a => a.asn === asn)
+    if (hit) return { apps: parsed.apps, front: hit.bundleId, frontSource: 'asn' }
+    // The front ASN was valid but matched no bundle-bearing app (a desktop
+    // process, or a registration race). Fall through to the markers.
+    return { apps: parsed.apps, front: parsed.front, frontSource: 'marker' }
+  }
+  return { apps: parsed.apps, front: parsed.front, frontSource: 'marker-only' }
 }
 
 async function taskpolicy(flag, pid) {
@@ -227,13 +255,17 @@ async function taskpolicy(flag, pid) {
   }
 }
 
-async function applyPids(pids, mode) {
+async function applyPids(pids, mode, opts = {}) {
   const list = [...new Set((pids || []).filter(p =>
     Number.isInteger(p) && p > 1 && p !== process.pid && p !== process.ppid))]
   const flag = mode === 'eco' ? '-b' : '-B'
   for (const pid of list) {
     const ok = await taskpolicy(flag, pid)
-    if (ok) lastApplied.set(pid, mode)
+    if (ok) {
+      lastApplied.set(pid, mode)
+      if (opts.keep) pinned.add(pid)
+      else pinned.delete(pid)
+    }
   }
   saveApplied()
   return list.length
@@ -274,8 +306,7 @@ function withDescendants(root, children) {
 async function tick({ isPro } = {}) {
   if (ticking) return
   // Nothing to enforce and nothing left to restore: no process scan at all.
-  // Full-only rules with the master switch off are no-ops.
-  if (!store.masterAuto && activeRules(store.rules).length === 0 && controlled.size === 0) return
+  if (activeRules(store.rules).length === 0 && controlled.size === 0) return
   ticking = true
   try {
     const { apps, front } = await listApps()
@@ -296,9 +327,7 @@ async function tick({ isPro } = {}) {
       if (rule) {
         // A locked over-limit rule is promoted, not silently enforced.
         if (rule.mode !== 'full' && !allowed.has(app.bundleId)) mode = 'full'
-        else mode = desiredMode({ ruleMode: rule.mode, masterAuto: false, isFront: app.bundleId === front })
-      } else if (store.masterAuto && eligibleForMaster(app)) {
-        mode = desiredMode({ ruleMode: null, masterAuto: true, isFront: app.bundleId === front })
+        else mode = desiredMode({ ruleMode: rule.mode, isFront: app.bundleId === front })
       }
       if (mode) targets.set(app.bundleId, { mode, app })
     }
@@ -341,7 +370,7 @@ async function tick({ isPro } = {}) {
     // map from growing across app relaunches.
     const live = new Set()
     for (const rec of nextControlled.values()) for (const pid of rec.pids) live.add(pid)
-    for (const pid of [...lastApplied.keys()]) if (!live.has(pid)) lastApplied.delete(pid)
+    for (const pid of [...lastApplied.keys()]) if (!live.has(pid) && !pinned.has(pid)) lastApplied.delete(pid)
     saveApplied()
 
     controlled = nextControlled
@@ -384,16 +413,6 @@ async function removeRule(bundleId, { pids } = {}) {
   return { ok: true }
 }
 
-async function setMaster(enabled, { isPro } = {}) {
-  if (enabled && isPro !== true) return { ok: false, reason: 'pro' }
-  store.masterAuto = enabled === true
-  save()
-  // Immediate reconciliation: enabling applies the rule, disabling promotes
-  // every app that was only covered by the master switch.
-  await tick({ isPro })
-  return { ok: true, masterAuto: store.masterAuto }
-}
-
 function getState({ isPro } = {}) {
   const allowed = allowedRuleIds(store.rules, isPro === true)
   const rules = Object.entries(store.rules).map(([bundleId, r]) => ({
@@ -405,7 +424,6 @@ function getState({ isPro } = {}) {
   }))
   return {
     rules,
-    masterAuto: store.masterAuto,
     limit: FREE_LIMIT,
     activeCount: activeRules(store.rules).length,
     isPro: isPro === true,
@@ -418,17 +436,41 @@ async function restoreAll() {
   const pids = new Set()
   for (const rec of controlled.values()) for (const pid of rec.pids) pids.add(pid)
   for (const pid of lastApplied.keys()) pids.add(pid)
+  for (const pid of pinned) pids.add(pid)
   for (const pid of pids) await taskpolicy('-B', pid)
   controlled.clear()
   lastApplied.clear()
+  pinned.clear()
   saveApplied()
 }
 
 function start(getIsPro) {
-  const timer = setInterval(() => {
-    tick({ isPro: getIsPro() }).catch(() => {})
-  }, TICK_MS)
+  const tickNow = () => tick({ isPro: getIsPro() }).catch(() => {})
+  const timer = setInterval(tickNow, TICK_MS)
   if (timer.unref) timer.unref()
+
+  // Focus poll. A full tick costs two process spawns plus a ppid walk; this one
+  // costs a single `lsappinfo front` (~0.2 ms of CPU) and only fires a tick
+  // when the front ASN actually changes. It runs only while an Auto rule
+  // exists — with none, nothing depends on focus, so it costs nothing.
+  let lastFront = null
+  let polling = false
+  const focusTimer = setInterval(async () => {
+    if (polling) return
+    const hasAuto = Object.values(store.rules).some(r => r && r.mode === 'auto')
+    if (!hasAuto) { lastFront = null; return }
+    polling = true
+    try {
+      const asn = await frontAsn()
+      if (!asn) return
+      const changed = lastFront !== null && asn !== lastFront
+      lastFront = asn
+      if (changed) tickNow()
+    } finally {
+      polling = false
+    }
+  }, FOCUS_POLL_MS)
+  if (focusTimer.unref) focusTimer.unref()
   return timer
 }
 
@@ -440,7 +482,6 @@ module.exports = {
   applyPids,
   setRule,
   removeRule,
-  setMaster,
   getState,
   listApps,
   bundleForPids,
@@ -450,4 +491,5 @@ module.exports = {
   allowedRuleIds,
   FREE_LIMIT,
   TICK_MS,
+  FOCUS_POLL_MS,
 }

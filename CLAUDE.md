@@ -8,7 +8,8 @@ One-click Mac sleep prevention — Electron app + MCP server + Claude Code skill
 sleep-control/
 ├── main.js          # Electron main process
 ├── core.js          # per-app scheduler policy (taskpolicy), rules, focus watcher
-├── memory.js        # per-app footprint + SIGSTOP/SIGCONT freeze
+├── policy.js        # pure decisions: animation policy, pause predicate
+├── memory.js        # per-app footprint + SIGSTOP/SIGCONT freeze + CPU/disk/assertions
 ├── footprint_probe.c# libproc probe, compiled at first run into userData
 ├── preload.js       # Secure bridge (contextBridge)
 ├── index.html       # Web control panel
@@ -80,9 +81,16 @@ macOS has **no cpuset/taskset**. The only lever is QoS through
 - **No root needed** for same-uid processes, so this never touches the helper.
 - **Background QoS is inherited** by child processes; existing helpers are
   covered by walking the ppid tree once per bundle.
-- **Focus comes from `lsappinfo list`** (`(in front)`, `bundleID`, `pid`,
-  `type="Foreground|UIElement|BackgroundOnly"`). No Accessibility or Automation
-  permission prompt, unlike AppleScript/System Events.
+- **Focus comes from `lsappinfo front`**, matched against the ASN of each app in
+  `lsappinfo list`. The `(in front)` marker inside `list` is **not
+  authoritative**: two apps have been observed carrying it at once (a UIElement
+  panel and the real foreground app), and it has been seen missing entirely —
+  which silently left every Auto app on Eco because `front` came back
+  `undefined`. `parseLsappinfo` therefore keeps `asn`, and `listApps()` matches
+  the ASN from `lsappinfo front` first, falling back to the marker. A 700 ms
+  poll watches only the front ASN and fires a tick when it changes, so a focus
+  change is reconciled in under a second instead of waiting for the 2 s tick.
+  No Accessibility or Automation permission prompt, unlike AppleScript/System Events.
 - **Live state is kernel truth**: `footprint_probe.c` now also prints
   `pti_priority` from `proc_pidinfo(PROC_PIDTASKINFO)`; the Memory panel marks
   a row `eco` / `partial` from that, never from our rule book. Do **not** use
@@ -107,7 +115,10 @@ Licence split, enforced in the main process (not just the renderer):
 | Assigned apps | 5 | unlimited |
 | Full / Eco | yes | yes |
 | Auto (Eco while not frontmost) | — | yes |
-| Master "Auto for background apps" | — | yes |
+
+There is no global "auto for background apps" switch. It made the policy
+ambiguous (a listed app could be affected by two rules at once) and its effect
+overlapped what App Nap already does. The per-app rule is the whole policy.
 
 Over-limit rules left by a downgraded install are **promoted and shown
 `locked`**, not silently enforced. `tier`/`ts` in the activation code are still
@@ -116,7 +127,56 @@ ignored — see the licensing note above — so the gate is a boolean `isPro`.
 Run the tests with `npm test` (`node --test test/*.test.js`; the directory form
 trips Node's ESM loader). The integration tests spawn real busy loops and apply
 real `taskpolicy`; run them at low priority (`nice -n 19 npm test`) when the
-machine is in use.
+machine is in use. **Integration tests must not run in background QoS** — the
+Claude Code Bash shell itself runs at `pri=4` and children inherit it, which
+makes "a fresh process is not demoted" assertions fail. Run
+`taskpolicy -B -p $$` first.
+
+## Heat (v1.12.0)
+
+The panel now answers "why is this Mac warm", using measurements rather than
+guesses:
+
+- **CPU is a delta, not `ps -o pcpu`.** `ps` reports a *lifetime average*, so an
+  app that burned a core for an hour reads 2% forever. `memory.js` keeps the
+  previous cumulative `ps -o time=` per pid and divides the difference by the
+  elapsed wall time. `cpuExact: false` flags the very first sample, where only
+  the lifetime average exists — the UI says "(avg so far)" rather than pass it
+  off as live. One sample costs one `ps` (~100 ms); the panel polls at 10 s.
+- **Sort switch** — *By memory* / *By CPU* on the same rows. The bar follows the
+  current question; the caption shows total cores busy.
+- **Disk pressure** is `statfs` on `/System/Volumes/Data`. At ≥90% used the main
+  page shows a hint and the memory panel a strip; below that it stays hidden,
+  because a permanent warning stops being read.
+- **Sleep blockers** (`pmset -g assertions`) list `PreventUserIdleSystemSleep`,
+  `PreventUserIdleDisplaySleep`, `PreventSystemSleep` and the legacy
+  `NoIdleSleepAssertion` (Electron apps get this one). **Read-only on purpose:
+  an assertion belongs to the process that took it, and macOS offers no API to
+  release someone else's.** The panel says so instead of offering buttons that
+  would silently do nothing.
+- **Thermal guard** reads `powerMonitor.getCurrentThermalState()` (verified
+  `nominal` on this machine). At `serious`/`critical` it demotes up to three
+  background apps burning ≥8% to Eco and promotes them when the state clears.
+  Apps with a rule are skipped — the rule engine owns them. Demoted pids are
+  recorded with `applyPids(..., { keep: true })`, which pins them past tick's
+  bookkeeping cleanup so `restoreAll()` still promotes them on quit; without
+  that pin they would be stranded on E-cores after this app exits.
+
+**Animation policy.** The window is 83×145 and carries a dozen infinite CSS
+animations; while on screen its GPU process sat at ~20% of a core plus a share
+of WindowServer — heat for nothing. `animPolicy` (`policy.js`) has three states,
+chosen because "pause" means different things to different people:
+
+| Setting | Pauses when |
+|---|---|
+| `strict` (default) | the window lacks focus, or is hidden |
+| `visible` | the window is hidden or minimised — a Stage Manager thumbnail keeps animating |
+| `always` | never |
+
+`main.js` pushes one `anim-state` message on focus/blur/show/hide/minimise/
+restore (and after load); the renderer sets `body[data-anim-paused]`, and a
+single CSS rule sets `animation-play-state: paused`. Nothing reflows, so the
+view looks identical the instant it resumes.
 
 ## MCP Registration
 

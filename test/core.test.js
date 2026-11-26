@@ -35,8 +35,18 @@ test('parseLsappinfo: front bundle, pids, nested helpers, null bundle ids', () =
   assert.equal(main.name, 'SomeApp')
   assert.equal(main.bundlePath, '/Applications/SomeApp.app')
   assert.equal(main.type, 'Foreground')
+  assert.equal(main.asn, '0x0-0x8008', 'ASN is kept so the front app can be resolved authoritatively')
   const helper = apps.find(a => a.pid === 900)
   assert.equal(helper.type, 'UIElement')
+})
+
+test('parseLsappinfo: a marker-less list still yields ASNs for front resolution', () => {
+  // Real output has been seen with no `(in front)` anywhere; the ASN parse must
+  // still work so `lsappinfo front` can be matched against it.
+  const noMarker = FIXTURE.replace(' (in front)', '')
+  const { apps, front } = parseLsappinfo(noMarker)
+  assert.equal(front, null)
+  assert.deepEqual(apps.map(a => a.asn), ['0x0-0x3003', '0x0-0x9009', '0x0-0x8008'])
 })
 
 test('parseLsappinfo: empty input is safe', () => {
@@ -65,14 +75,14 @@ test('validateChange: pro is unlimited, auto is pro-only', () => {
 })
 
 test('desiredMode: eco is sticky, full is full, auto follows focus', () => {
-  assert.equal(desiredMode({ ruleMode: 'eco', masterAuto: false, isFront: true }), 'eco')
-  assert.equal(desiredMode({ ruleMode: 'eco', masterAuto: true, isFront: true }), 'eco')
-  assert.equal(desiredMode({ ruleMode: 'full', masterAuto: true, isFront: false }), 'full')
-  assert.equal(desiredMode({ ruleMode: 'auto', masterAuto: false, isFront: true }), 'full')
-  assert.equal(desiredMode({ ruleMode: 'auto', masterAuto: false, isFront: false }), 'eco')
-  assert.equal(desiredMode({ ruleMode: null, masterAuto: true, isFront: true }), 'full')
-  assert.equal(desiredMode({ ruleMode: null, masterAuto: true, isFront: false }), 'eco')
-  assert.equal(desiredMode({ ruleMode: null, masterAuto: false, isFront: false }), null)
+  assert.equal(desiredMode({ ruleMode: 'eco', isFront: true }), 'eco')
+  assert.equal(desiredMode({ ruleMode: 'eco', isFront: false }), 'eco')
+  assert.equal(desiredMode({ ruleMode: 'full', isFront: false }), 'full')
+  assert.equal(desiredMode({ ruleMode: 'auto', isFront: true }), 'full')
+  assert.equal(desiredMode({ ruleMode: 'auto', isFront: false }), 'eco')
+  // No rule means no opinion — there is no global master switch any more.
+  assert.equal(desiredMode({ ruleMode: null, isFront: true }), null)
+  assert.equal(desiredMode({ ruleMode: null, isFront: false }), null)
 })
 
 test('allowedRuleIds: free enforces the first five active rules by age', () => {
