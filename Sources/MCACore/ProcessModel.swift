@@ -69,9 +69,17 @@ public struct LibprocProcessListing: ProcessListing {
         guard pid > 1 else { return nil }
 
         var usage = rusage_info_v4()
-        let usageResult = withUnsafeMutablePointer(to: &usage) { pointer -> Int32 in
-            var raw: rusage_info_t? = UnsafeMutableRawPointer(pointer)
-            return proc_pid_rusage(pid, RUSAGE_INFO_V4, &raw)
+        // `proc_pid_rusage`'s header declares `rusage_info_t *buffer`, but the
+        // kernel treats the argument as the destination address itself — the
+        // same cast Apple's samples use, `(rusage_info_t *)&usage`. Passing the
+        // address of a separate pointer variable lets the kernel write 296
+        // bytes over the stack and trips the stack canary.
+        let usageResult = withUnsafeMutablePointer(to: &usage) { pointer in
+            proc_pid_rusage(
+                pid,
+                RUSAGE_INFO_V4,
+                UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(pointer))
+            )
         }
         guard usageResult == 0 else { return nil }
 
