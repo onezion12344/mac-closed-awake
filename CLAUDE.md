@@ -1,112 +1,107 @@
-# Sleep Control
+# MacClosedAwake — Native 2.0
 
-One-click Mac sleep prevention — Electron app + MCP server + Claude Code skill.
+One-click Mac sleep prevention — a native menu-bar app (AppKit + SwiftUI), a
+socket helper, an MCP server and a Claude Code skill. Electron 1.12 is frozen
+at tag `electron-1.12.0`; its source still sits at the repo root for reference
+but is no longer built or shipped.
 
 ## Architecture
 
 ```
-sleep-control/
-├── main.js          # Electron main process
-├── core.js          # per-app scheduler policy (taskpolicy), rules, focus watcher
-├── policy.js        # pure decisions: animation policy, pause predicate
-├── memory.js        # per-app footprint + SIGSTOP/SIGCONT freeze + CPU/disk/assertions
-├── footprint_probe.c# libproc probe, compiled at first run into userData
-├── preload.js       # Secure bridge (contextBridge)
-├── index.html       # Web control panel
-├── test/            # node --test: core logic + live taskpolicy integration
-├── mcp/server.ts    # MCP stdio server (Bun)
-├── skill/SKILL.md   # Claude Code skill — auto-configures MCP
-└── .github/workflows/build.yml  # CI build macOS .dmg
+Sources/
+├── MCACore/            # no AppKit: logic and system probes
+│   ├── Session.swift   # timer engine, persistence, battery guard
+│   ├── HelperClient.swift
+│   ├── HelperInstaller.swift  # launchd + sudoers provisioning
+│   ├── Rules.swift     # per-app taskpolicy rules keyed by bundle id
+│   ├── Sampler.swift   # libproc sampling, SIGSTOP/SIGCONT freeze
+│   ├── ProcessModel.swift
+│   ├── Thermal.swift
+│   ├── DiskCleanup.swift
+│   └── Config.swift    # same config.json as 1.12
+├── MacClosedAwake/     # AppKit shell
+│   ├── AppDelegate.swift   # status item, popover, dashboard, cleanup
+│   ├── AppState.swift      # one observable façade for the views
+│   └── *Tab.swift          # Timer, Memory & Heat, Core, Disk, Blockers, Settings
+└── mca-helper/         # socket daemon (Swift, no Node)
 ```
 
-## Memory panel (v1.8.0)
-
-Measured, not assumed — these numbers came from running the code:
-
-| Source | Reports | Cost on this machine |
-|--------|---------|----------------------|
-| `ps -o rss` | resident set only — **3× low** (762 MB vs 2164 MB for one pid) | ~100 ms |
-| `top -o mem` | `phys_footprint` (correct) | **0.8 s idle → 11.5 s loaded** |
-| `footprint_probe.c` | `phys_footprint` via `proc_pid_rusage` | **~350 ms flat** |
-
-So: `ps` for path/cpu/state, the native probe for memory, merged by pid. The
-probe is compiled into `userData` on first use (no binary in the repo → nothing
-to sign); if no compiler exists it degrades to `top`.
-
-Key invariants for this panel:
-
-- **Freeze ≠ free RAM.** `SIGSTOP` zeroes CPU immediately; the pages only go
-  cold and the compressor/swap reclaim them later. There is no macOS API to
-  push one process out of memory. The UI says this out loud.
-- **`purge` is not a memory tool.** Its own manpage: "It does not affect
-  anonymous memory that has been allocated through malloc, vm_allocate, etc."
-  It empties the disk buffer cache only.
-- **Frozen state is read from the kernel** (`ps` state `T` / probe status `SSTOP`),
-  never from our own bookkeeping.
-- **Grouped by outermost `.app`** — partially freezing an app's helpers wedges it.
-- **Self-protection**: own pid + every ancestor, plus `NEVER` (WindowServer,
-  Dock, Finder, launchd, …) are refused. Verified: freezing `Finder` returns
-  `ok=false`.
-- **Always thaw on quit** (`doCleanup`) and **before Nuclear** — a stopped
-  process cannot receive the graceful SIGTERM, so Nuclear would skip to
-  force-kill and silently lose the app's unsaved-work prompt.
-- **Crash safety**: `frozen.json` is replayed at startup, so a previous run
-  that died cannot leave someone's app frozen.
-- `kill -9` still works on a stopped process (verified: state `TN` → gone),
-  so a frozen app is never unkillable.
+`MCACore` is testable without a running app. Live tests cover libproc and
+`taskpolicy` because a wrong struct cast or background-QoS inheritance cannot
+be caught with a fake.
 
 Three interfaces, one backend:
 
 | Interface | Entry | For |
 |-----------|-------|-----|
-| **Electron app** | Click GUI buttons | End users — menu bar, timed presets |
+| **App** | status item click → popover; right-click → menu; dashboard | End users |
 | **MCP server** | `bun run mcp/server.ts` | AI agents — `sleep_disable/…` tools |
 | **Skill** | `/sleep-control` | Claude Code — natural language → MCP calls |
 
-All three call `sudo pmset -a disablesleep 1/0` via `osascript` admin prompt.
+## Helper
 
-## Core control (v1.10.0)
+Protocol unchanged from 1.12:
 
-macOS has **no cpuset/taskset**. The only lever is QoS through
-`/usr/sbin/taskpolicy`:
+- socket `/tmp/com.mca.helper.sock`, mode 0600
+- commands `ENABLE`, `DISABLE`, `STATUS`, `LOWPOWER_ON`, `LOWPOWER_OFF`,
+  `LOWPOWER_STATUS`, `SLEEPNOW`
+- replies `OK`, `0|1`, `ERR`, `ERR: <message>`; 5 s client timeout
+
+Native 2.0 ships a compiled Swift helper at `~/.mca/mca-helper` under
+LaunchAgent `com.mca.helper.v3` (v2 = `com.mca.helper.v2` + `~/.mca/helper.js`,
+legacy v1 = `com.mca.helper`). It runs as the user and reaches privilege only
+through two grants:
+
+```
+/etc/sudoers.d/mac-closed-awake-native-pmset   <user> ALL=(ALL) NOPASSWD: /usr/bin/pmset
+/etc/sudoers.d/mac-closed-awake-shutdown       <user> ALL=(ALL) NOPASSWD: /sbin/shutdown
+```
+
+Rules are written to `/tmp`, checked with `visudo -cf`, then installed
+`root:wheel 0440`; the payload is base64-encoded into the `osascript` command
+so a username cannot inject a second sudoers line. An admin prompt appears only
+when a grant is missing. v2/v1 are retired only when v3 bootstraps; a failed
+bootstrap restores v2. Settings → Install / Repair re-runs the sequence and
+polls `STATUS` for up to 5 s before reporting success.
+
+## Session invariants
+
+- **Persist, then DISABLE.** Config is written before the helper call, so a
+  crash cannot lose the fact that sleep is disabled.
+- **A stop always wins.** `generation` is bumped by every stop; an in-flight
+  start re-checks it after `DISABLE` and compensates with `ENABLE` rather than
+  leave sleep disabled with no session owning it.
+- **Idle quit sends nothing.** A dev copy shares the socket with the installed
+  app; quitting the copy must not restore sleep under the app that owns the
+  live session. `SessionStore.shutdown()` returns early when idle.
+- **Stale-flag cleanup** runs on idle resume, but only when `MCA_CONFIG_DIR` is
+  unset. A smoke copy must never clear the installed app's flag.
+- **Battery guard** re-checks idle before and after every await; a stop during
+  the power read cannot orphan a grace timer.
+- **Always restore on quit**: frozen apps thawed, `taskpolicy` rules promoted,
+  sleep restored when this copy owns the session.
+
+## Core control
+
+macOS has no cpuset/taskset. The only lever is QoS via `/usr/sbin/taskpolicy`:
 
 | Action | Command | Meaning |
 |--------|---------|---------|
-| Eco | `taskpolicy -b -p <pid>` | `PRIO_DARWIN_BG`; scheduler biases to E-cores |
+| Eco | `taskpolicy -b -p <pid>` | background QoS; biased to E-cores |
 | Full | `taskpolicy -B -p <pid>` | restores the OS default |
 
-- **You cannot force P-cores.** `taskpolicy -c` only accepts
-  `utility\|background\|maintenance` — it clamps down. `user-interactive` and
-  `default` are rejected. "Full" is the OS default, and the UI says so.
-- **No root needed** for same-uid processes, so this never touches the helper.
-- **Background QoS is inherited** by child processes; existing helpers are
-  covered by walking the ppid tree once per bundle.
-- **Focus comes from `lsappinfo front`**, matched against the ASN of each app in
-  `lsappinfo list`. The `(in front)` marker inside `list` is **not
-  authoritative**: two apps have been observed carrying it at once (a UIElement
-  panel and the real foreground app), and it has been seen missing entirely —
-  which silently left every Auto app on Eco because `front` came back
-  `undefined`. `parseLsappinfo` therefore keeps `asn`, and `listApps()` matches
-  the ASN from `lsappinfo front` first, falling back to the marker. A 700 ms
-  poll watches only the front ASN and fires a tick when it changes, so a focus
-  change is reconciled in under a second instead of waiting for the 2 s tick.
-  No Accessibility or Automation permission prompt, unlike AppleScript/System Events.
-- **Live state is kernel truth**: `footprint_probe.c` now also prints
-  `pti_priority` from `proc_pidinfo(PROC_PIDTASKINFO)`; the Memory panel marks
-  a row `eco` / `partial` from that, never from our rule book. Do **not** use
-  `ps -o pri` for the UI — it is a live thread priority and drifts (0/4/7/25/31).
-- **Everything is restored on quit** (`core.restoreAll()` in `doCleanupOnce`).
-  A demoted process still runs, but the user would lose the only UI that can
-  undo it.
-- **Rules persist** in `core-rules.json` and are re-applied by a 2 s watcher
-  when an app relaunches. The watcher early-returns when there is nothing to
-  enforce, so an idle app costs no process scans.
-- **Crash safety**: demoted pids are recorded in `core-applied.json`;
-  `init()` promotes them synchronously before the watcher starts, so a run
-  that was force-killed cannot leave an app stranded in background QoS.
-  `restoreAll()` on quit clears the file.
-- **Grouping**: one row per outermost `.app`; the Memory panel's
-  pid group is mapped to a bundle via `bundleForPids`, never a helper's bundle.
+You cannot force P-cores: `taskpolicy -c` only accepts
+`utility|background|maintenance`. No root is needed for same-uid processes.
+Background QoS is inherited by children; the ppid tree is walked once per
+bundle. Rules persist in `core-rules.json`, are keyed by `CFBundleIdentifier`
+(never a display name), and are re-applied by a 2 s watcher. Demoted pids are
+recorded in `core-applied.json` and promoted synchronously at init, so a
+force-killed run cannot strand an app in background QoS.
+
+**Focus** comes from `NSWorkspace.shared.frontmostApplication?.bundleIdentifier`
+for the app, and `lsappinfo` for the watcher. The `(in front)` marker inside
+`lsappinfo list` is not authoritative; match the ASN from `lsappinfo front`
+first. No Accessibility permission is involved.
 
 Licence split, enforced in the main process (not just the renderer):
 
@@ -116,107 +111,74 @@ Licence split, enforced in the main process (not just the renderer):
 | Full / Eco | yes | yes |
 | Auto (Eco while not frontmost) | — | yes |
 
-There is no global "auto for background apps" switch. It made the policy
-ambiguous (a listed app could be affected by two rules at once) and its effect
-overlapped what App Nap already does. The per-app rule is the whole policy.
+There is no global "auto for background apps" switch. Over-limit rules left by
+a downgraded install are shown `locked`, not silently enforced. `tier`/`ts` in
+an activation code are ignored; the gate is the boolean `isPro`.
 
-Over-limit rules left by a downgraded install are **promoted and shown
-`locked`**, not silently enforced. `tier`/`ts` in the activation code are still
-ignored — see the licensing note above — so the gate is a boolean `isPro`.
+## Memory & Heat
 
-Run the tests with `npm test` (`node --test test/*.test.js`; the directory form
-trips Node's ESM loader). The integration tests spawn real busy loops and apply
-real `taskpolicy`; run them at low priority (`nice -n 19 npm test`) when the
-machine is in use. **Integration tests must not run in background QoS** — the
-Claude Code Bash shell itself runs at `pri=4` and children inherit it, which
-makes "a fresh process is not demoted" assertions fail. Run
-`taskpolicy -B -p $$` first.
+- **Memory** is `phys_footprint` from `proc_pid_rusage` in a compiled probe
+  (`footprint_probe.c`, compiled into userData on first use). `ps -o rss` reads
+  ~3× low; `top -o mem` costs 0.8–11.5 s. The probe is ~350 ms flat.
+- **CPU is a delta**, not `ps -o pcpu` (a lifetime average). The panel keeps
+  the previous cumulative `ps -o time=` per pid and divides by wall time;
+  `cpuExact: false` marks the first sample.
+- **Frozen state is read from the kernel** (`ps` state `T` / probe `SSTOP`),
+  never from bookkeeping. Freeze zeroes CPU immediately; it does not free RAM.
+- **Grouped by outermost `.app`**; partially freezing helpers wedges an app.
+- **Heat**: disk pressure from `statfs`; sleep assertions are read-only
+  (they belong to the process that took them); the thermal guard demotes up to
+  three background apps ≥8 % CPU at `serious`/`critical`, skipping the front
+  app and any app with a rule.
+- **Animations**: the native app has none. The 1.12 animation-policy setting is
+  read for compatibility and otherwise unused.
 
-## Heat (v1.12.0)
+## Data compatibility
 
-The panel now answers "why is this Mac warm", using measurements rather than
-guesses:
+Paths are unchanged from 1.12:
 
-- **CPU is a delta, not `ps -o pcpu`.** `ps` reports a *lifetime average*, so an
-  app that burned a core for an hour reads 2% forever. `memory.js` keeps the
-  previous cumulative `ps -o time=` per pid and divides the difference by the
-  elapsed wall time. `cpuExact: false` flags the very first sample, where only
-  the lifetime average exists — the UI says "(avg so far)" rather than pass it
-  off as live. One sample costs one `ps` (~100 ms); the panel polls at 10 s.
-- **Sort switch** — *By memory* / *By CPU* on the same rows. The bar follows the
-  current question; the caption shows total cores busy.
-- **Disk pressure** is `statfs` on `/System/Volumes/Data`. At ≥90% used the main
-  page shows a hint and the memory panel a strip; below that it stays hidden,
-  because a permanent warning stops being read.
-- **Sleep blockers** (`pmset -g assertions`) list `PreventUserIdleSystemSleep`,
-  `PreventUserIdleDisplaySleep`, `PreventSystemSleep` and the legacy
-  `NoIdleSleepAssertion` (Electron apps get this one). **Read-only on purpose:
-  an assertion belongs to the process that took it, and macOS offers no API to
-  release someone else's.** The panel says so instead of offering buttons that
-  would silently do nothing.
-- **Thermal guard** reads `powerMonitor.getCurrentThermalState()` (verified
-  `nominal` on this machine). At `serious`/`critical` it demotes up to three
-  background apps burning ≥8% to Eco and promotes them when the state clears.
-  Apps with a rule are skipped — the rule engine owns them. Demoted pids are
-  recorded with `applyPids(..., { keep: true })`, which pins them past tick's
-  bookkeeping cleanup so `restoreAll()` still promotes them on quit; without
-  that pin they would be stranded on E-cores after this app exits.
+- `~/Library/Application Support/mac-closed-awake/config.json`
+- `core-rules.json`, `core-applied.json`, `frozen.json` beside it
+- activation codes verify offline exactly as before
 
-**Animation policy.** The window is 83×145 and carries a dozen infinite CSS
-animations; while on screen its GPU process sat at ~20% of a core plus a share
-of WindowServer — heat for nothing. `animPolicy` (`policy.js`) has three states,
-chosen because "pause" means different things to different people:
+The dev bundle `com.onezion.mac-closed-awake.dev` shares the same data path on
+purpose. Set `MCA_CONFIG_DIR=/tmp/...` for throwaway state.
 
-| Setting | Pauses when |
-|---|---|
-| `strict` (default) | the window lacks focus, or is hidden |
-| `visible` | the window is hidden or minimised — a Stage Manager thumbnail keeps animating |
-| `always` | never |
-
-`main.js` pushes one `anim-state` message on focus/blur/show/hide/minimise/
-restore (and after load); the renderer sets `body[data-anim-paused]`, and a
-single CSS rule sets `animation-play-state: paused`. Nothing reflows, so the
-view looks identical the instant it resumes.
-
-## MCP Registration
+## Build, test, release
 
 ```bash
-claude mcp add sleep-control --transport stdio -- /opt/homebrew/bin/bun run ~/Projects/sleep-control-app/mcp/server.ts
+./scripts/test.sh        # Swift Testing; 2026 CLT needs the bundled workaround
+./scripts/build-app.sh   # release .app, helper bundled, ad-hoc signed
+./scripts/package-dmg.sh # build/MacClosedAwake-<version>.dmg (+ sha256)
+./scripts/install-dev.sh # ~/Applications/MacClosedAwake Dev.app
 ```
 
-## Dev
+Run integration tests at normal QoS (`taskpolicy -B -p $$ ./scripts/test.sh`):
+the Bash shell itself starts at `pri=4`, and children inherit it, which breaks
+"a fresh process is not demoted" assertions.
+
+The release signs the helper first, then the app, and never uses
+`codesign --deep`. CI (`.github/workflows/native-build.yml`) runs on `v2.*`
+tags and `workflow_dispatch`, tests, packages, and uploads the DMG artifact; it
+does not publish releases.
+
+**Every user-visible fix bumps the version.** Patch for a fix, minor for a
+feature. Version lives in `Resources/Info.plist` (and the packaging script
+reads it). Release flow:
 
 ```bash
-npm install
-npm start        # Launch Electron app
+git tag vX.Y.Z && git push origin master --tags
 ```
 
-## Build
+The installed copy at `/Applications/MacClosedAwake.app` is separate; rebuild,
+then replace it so the running copy matches.
 
-```bash
-npm run build    # → dist/Sleep Control-1.0.0.dmg
-```
+## Known limits
 
-GitHub Actions auto-builds on `v*` tags.
+- Eco is a scheduler bias, not a core pin; Full is the OS default.
+- Freeze does not free RAM; sleep assertions are read-only.
+- The prebuilt DMG is arm64 only.
+- Nuclear is unit-tested and its ordering enforced; the full power-off path was
+  not exercised end to end during development.
 
-## Versioning & Releases
-
-**Every user-visible fix/feature bumps the version.** Users see "an update" whenever an issue is fixed, so there must be a new release each time.
-
-- Patch version (`x.y.<z>`): a bug fix → e.g. `1.2.0` → `1.2.1`
-- Minor (`x.<y>.0`): new feature/behavior → e.g. `1.1.0` → `1.2.0`
-- Files to bump together: `package.json` `"version"` (Electron reads this via `app.getVersion()` — the footer version display is dynamic now)
-- Release flow:
-  ```bash
-  npm version <major|minor|patch>   # bumps package.json + tags vX.Y.Z + commits
-  git push origin master --tags     # CI builds & uploads release assets
-  ```
-  Or manually: edit `package.json` version → commit → `git tag vX.Y.Z` → `git push origin master --tags`
-- CI (`.github/workflows/build.yml`) auto-builds the .dmg/.zip and creates a GitHub Release on every `v*` tag. After pushing the tag, verify `gh run list` succeeded and the release exists.
-- The locally installed app at `/Applications` is separate — after a version bump, rebuild + reinstall locally to stay in sync (`npm run dist` → mount DMG → `ditto` to `/Applications`).
-
-**Release checklist when finishing a fix:**
-1. Bump version (patch for fixes)
-2. Commit the fix + version bump
-3. Tag `vX.Y.Z` and push tag (triggers CI release)
-4. Rebuild + reinstall locally so the running copy matches
+Reply in English in this repo.

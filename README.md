@@ -30,7 +30,7 @@ Not anymore.
 - ☢️ **NUCLEAR (Shut Down / Restart)** — macOS doesn't auto-kill hung apps on reboot like Windows does. Nuclear gracefully quits every app, force-quits stragglers, then shuts down or reboots. 🎉 **Easter egg hidden next to it** — enable the "Countdown show" toggle and confirm: fullscreen 5→0 alarm + ticks before the machine goes dark.
 - 🔄 **Auto-restore** — sleep re-enabled automatically when timer ends
 - ❄️ **Memory & frozen apps** — every app's real memory footprint (the number Activity Monitor shows), sorted. Hit **Pause** to freeze a runaway app with `SIGSTOP`: CPU drops to 0 instantly, resume mid-operation with no data loss. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.
-- ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto (Eco while not frontmost) and a master switch for every background app.
+- ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto (Eco while not frontmost).
 - 🪄 **Menu bar app** — lives in tray, stays out of your way
 - 🔐 **No password prompts** — install helper once, done forever
 
@@ -49,7 +49,12 @@ pmset -a disablesleep 1   # prevent sleep (via privileged helper)
 pmset -a disablesleep 0   # restore normal
 ```
 
-A small privileged helper runs as root via launchd, listening on a Unix socket. The app communicates over the socket — no password prompts after first install.
+A small helper runs under launchd, listening on a Unix socket. It reaches
+privilege only through two `sudoers.d` grants installed once, so the app never
+prompts again. Native 2.0 replaced the Electron shell with AppKit + SwiftUI:
+measured idle CPU is 0.0 % with no GPU helper process, and the dashboard is
+resizable with every tab scrolling. See [docs/NATIVE-2.0.md](docs/NATIVE-2.0.md)
+for the measurements and the helper protocol.
 
 ## Install
 
@@ -66,23 +71,21 @@ Download the latest `.dmg` from [Releases](https://github.com/onezion12344/mac-c
 
 ### Build from source
 
+Command Line Tools only; no Xcode install required.
+
 ```bash
 git clone https://github.com/onezion12344/mac-closed-awake.git
 cd mac-closed-awake
-npm install
-npm start
-```
-
-## Build
-
-```bash
-npm run build   # macOS .dmg + .app
+./scripts/test.sh        # Swift Testing
+./scripts/build-app.sh   # release .app with bundled helper
+./scripts/package-dmg.sh # build/MacClosedAwake-<version>.dmg
+./scripts/install-dev.sh # ~/Applications/MacClosedAwake Dev.app
 ```
 
 ## System Requirements
 
 - macOS 14+
-- Apple Silicon or Intel
+- Apple Silicon or Intel (the prebuilt DMG is arm64 only)
 - Admin password (required once to install helper)
 
 ## License
