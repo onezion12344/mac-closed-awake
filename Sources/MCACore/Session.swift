@@ -267,6 +267,61 @@ public final class SessionStore {
         emit()
     }
 
+    public func setBatteryProtect(_ enabled: Bool) {
+        config.batteryProtect = enabled
+        saveConfig()
+        emit()
+    }
+
+    public func setSleepGrace(_ enabled: Bool) {
+        config.sleepGrace = enabled
+        saveConfig()
+        emit()
+    }
+
+    public func setForceSleep(_ enabled: Bool) {
+        config.forceSleep = enabled
+        saveConfig()
+        emit()
+    }
+
+    public func setThermalGuard(_ enabled: Bool) {
+        config.thermalGuard = enabled
+        saveConfig()
+        emit()
+    }
+
+    public func setRestoreWindow(_ enabled: Bool) {
+        config.restoreWindow = enabled
+        saveConfig()
+    }
+
+    public func setWindowBounds(_ bounds: WindowBounds?) {
+        config.windowBounds = bounds
+        saveConfig()
+    }
+
+    public func applyLicence(code: String, verification: LicenceVerification) {
+        config.licenseKey = code
+        config.isPro = verification.valid
+        config.proEmail = verification.email ?? ""
+        saveConfig()
+        emit()
+    }
+
+    public func clearLicence() {
+        config.licenseKey = ""
+        config.isPro = false
+        config.proEmail = ""
+        saveConfig()
+        emit()
+    }
+
+    public func setHelperInstalled(_ installed: Bool) {
+        config.helperInstalled = installed
+        saveConfig()
+    }
+
     /// Called from application termination. It must not throw: nothing can be
     /// reported after the process exits.
     public func shutdown() async {

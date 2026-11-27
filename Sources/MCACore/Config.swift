@@ -107,7 +107,14 @@ public struct AppConfig: Codable, Equatable {
     }
 
     public static func defaultStoreURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        // Development and smoke tests must never touch the live install's
+        // session, licence or rule files. An explicit directory override is
+        // the only supported way to redirect them.
+        if let override = ProcessInfo.processInfo.environment["MCA_CONFIG_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+                .appendingPathComponent("config.json", isDirectory: false)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/mac-closed-awake", isDirectory: true)
             .appendingPathComponent("config.json", isDirectory: false)
     }

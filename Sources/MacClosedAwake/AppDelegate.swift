@@ -1,0 +1,315 @@
+import AppKit
+import Combine
+import MCACore
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let state = AppState()
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var dashboard: NSWindow?
+    private var cancellables: Set<AnyCancellable> = []
+    private var saveWorkItem: DispatchWorkItem?
+    private var terminating = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        state.openDashboardAction = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.showDashboard()
+        }
+        state.start()
+        installStatusItem()
+        observeSession()
+        if ProcessInfo.processInfo.environment["MCA_SMOKE_DASHBOARD"] != nil {
+            presentDashboard(activate: false, forcedSize: NSSize(width: 640, height: 600))
+        }
+    }
+
+    // MARK: - Status item
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.image = NSImage(
+                systemSymbolName: "moon.zzz.fill",
+                accessibilityDescription: "MacClosedAwake"
+            )
+            button.image?.isTemplate = true
+            button.target = self
+            button.action = #selector(statusItemClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "MacClosedAwake — Lid closed. Still awake."
+        }
+        statusItem = item
+        updateStatusItem()
+    }
+
+    private func observeSession() {
+        state.$sessionSnapshot
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItem() }
+            .store(in: &cancellables)
+        state.$config
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItem() }
+            .store(in: &cancellables)
+    }
+
+    private func updateStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let snapshot = state.sessionSnapshot
+        let symbol = snapshot.isActive ? "moon.zzz.fill" : "moon.fill"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MacClosedAwake")
+        button.image?.isTemplate = true
+        switch snapshot.kind {
+        case .idle:
+            button.title = ""
+        case .forever:
+            button.title = " ∞"
+        case .timed:
+            button.title = " " + Format.clock(snapshot.remaining)
+        }
+        button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        statusItem?.button?.toolTip = "MacClosedAwake — \(state.statusTitle)"
+    }
+
+    @objc private func statusItemClicked(_ sender: Any?) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu()
+        } else {
+            togglePopover()
+        }
+    }
+
+    // MARK: - Popover
+
+    private func togglePopover() {
+        if let popover, popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        let popover = self.popover ?? makePopover()
+        self.popover = popover
+        guard let button = statusItem?.button else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func makePopover() -> NSPopover {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        let hosting = NSHostingController(
+            rootView: PopoverView().environmentObject(state)
+        )
+        hosting.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hosting
+        let fitting = hosting.view.fittingSize
+        let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
+        let height = min(max(fitting.height, 320), screenHeight - 80)
+        popover.contentSize = NSSize(width: 340, height: height)
+        return popover
+    }
+
+    // MARK: - Right-click menu
+
+    private func showMenu() {
+        guard let statusItem else { return }
+        let menu = NSMenu()
+
+        let status = NSMenuItem(title: state.statusTitle, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        menu.addItem(.separator())
+
+        let presets = NSMenu()
+        for (label, seconds) in [("30 minutes", 1800), ("1 hour", 3600), ("2 hours", 7200), ("4 hours", 14_400)] {
+            let item = NSMenuItem(title: label, action: #selector(startPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = seconds
+            presets.addItem(item)
+        }
+        let presetItem = NSMenuItem(title: "Timer", action: nil, keyEquivalent: "")
+        presetItem.submenu = presets
+        menu.addItem(presetItem)
+
+        let forever = NSMenuItem(title: "Forever", action: #selector(startForever), keyEquivalent: "")
+        forever.target = self
+        menu.addItem(forever)
+
+        let restore = NSMenuItem(title: "Restore Sleep", action: #selector(restoreSleep), keyEquivalent: "")
+        restore.target = self
+        restore.isEnabled = state.sessionActive
+        menu.addItem(restore)
+
+        let display = NSMenuItem(
+            title: "Keep Display Awake",
+            action: #selector(toggleDisplay),
+            keyEquivalent: ""
+        )
+        display.target = self
+        display.state = state.config.keepDisplayAwake ? .on : .off
+        menu.addItem(display)
+
+        menu.addItem(.separator())
+        let open = NSMenuItem(title: "Open Dashboard…", action: #selector(showDashboard), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit MacClosedAwake", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func startPreset(_ sender: NSMenuItem) {
+        Task { await state.startTimed(sender.tag) }
+    }
+
+    @objc private func startForever() {
+        Task { await state.startForever() }
+    }
+
+    @objc private func restoreSleep() {
+        Task { await state.stopSession() }
+    }
+
+    @objc private func toggleDisplay() {
+        state.setKeepDisplayAwake(!state.config.keepDisplayAwake)
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Dashboard
+
+    @objc private func showDashboard() {
+        presentDashboard(activate: true, forcedSize: nil)
+    }
+
+    private func presentDashboard(activate: Bool, forcedSize: NSSize?) {
+        if let dashboard {
+            applySavedFrame(to: dashboard)
+            if let forcedSize {
+                dashboard.setContentSize(forcedSize)
+            }
+            reveal(dashboard, activate: activate)
+            return
+        }
+
+        let hosting = NSHostingController(
+            rootView: DashboardView().environmentObject(state)
+        )
+        // Without this, NSHostingController publishes the content's intrinsic
+        // size as preferredContentSize and AppKit resizes the window to it —
+        // the Core tab's long list once produced an 855×3015 pt window.
+        hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "MacClosedAwake"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        // Content size, not frame size: the 640×600 contract is about the
+        // SwiftUI content area, and a frame-based minimum silently subtracts
+        // the titlebar from it.
+        window.contentMinSize = NSSize(width: 640, height: 600)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(Theme.background)
+        window.delegate = self
+        window.center()
+        applySavedFrame(to: window)
+        if let forcedSize {
+            window.setContentSize(forcedSize)
+        }
+        dashboard = window
+        reveal(window, activate: activate)
+    }
+
+    private func reveal(_ window: NSWindow, activate: Bool) {
+        state.setDashboardVisible(true)
+        if activate {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            window.orderFront(nil)
+        }
+    }
+
+    private func applySavedFrame(to window: NSWindow) {
+        guard state.config.restoreWindow, let bounds = state.config.windowBounds else { return }
+        let frame = NSRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+        let content = window.contentRect(forFrameRect: frame)
+        guard content.width >= window.contentMinSize.width,
+              content.height >= window.contentMinSize.height else { return }
+        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
+            var clamped = frame
+            let visible = screen.visibleFrame
+            clamped.size.width = min(clamped.width, visible.width)
+            clamped.size.height = min(clamped.height, visible.height)
+            clamped.origin.x = min(max(clamped.origin.x, visible.minX), visible.maxX - clamped.width)
+            clamped.origin.y = min(max(clamped.origin.y, visible.minY), visible.maxY - clamped.height)
+            window.setFrame(clamped, display: false)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === dashboard else { return }
+        state.setDashboardVisible(false)
+        scheduleSaveFrame()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        scheduleSaveFrame()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        scheduleSaveFrame()
+    }
+
+    private func scheduleSaveFrame() {
+        saveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveFrame() }
+        saveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func saveFrame() {
+        guard let window = dashboard, window.isVisible else { return }
+        guard state.config.restoreWindow else { return }
+        let frame = window.frame
+        state.saveWindowBounds(
+            WindowBounds(
+                x: frame.origin.x,
+                y: frame.origin.y,
+                width: frame.size.width,
+                height: frame.size.height
+            )
+        )
+    }
+
+    // MARK: - Quit
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateNow }
+        terminating = true
+        saveFrame()
+        Task {
+            await state.session.shutdown()
+            _ = await state.sampler.thawAll()
+            await state.rules.restoreAll()
+            await MainActor.run {
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+}

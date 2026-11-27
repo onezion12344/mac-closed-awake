@@ -1,0 +1,196 @@
+import MCACore
+import SwiftUI
+
+struct SettingsTab: View {
+    @EnvironmentObject private var state: AppState
+    @State private var licence = ""
+    @State private var confirmNuclear: NuclearMode?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                licenceCard
+                helperCard
+                windowCard
+                nuclearCard
+                aboutCard
+            }
+            .padding(20)
+        }
+        .alert(
+            confirmNuclear == .restart ? "Restart this Mac?" : "Shut down this Mac?",
+            isPresented: Binding(
+                get: { confirmNuclear != nil },
+                set: { if !$0 { confirmNuclear = nil } }
+            ),
+            presenting: confirmNuclear
+        ) { mode in
+            Button(mode == .restart ? "Restart" : "Shut Down", role: .destructive) {
+                confirmNuclear = nil
+                Task { await state.runNuclear(mode) }
+            }
+            Button("Cancel", role: .cancel) { confirmNuclear = nil }
+        } message: { _ in
+            Text("Nuclear quits every user app, force-quits stragglers after five seconds, then shuts down or restarts. Unsaved work can be lost. It restores sleep and thaws frozen apps first.")
+        }
+    }
+
+    private var licenceCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "Licence")
+                if state.isPro {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .foregroundStyle(Theme.gold)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Pro activated")
+                                .font(Theme.label(12, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            if !state.config.proEmail.isEmpty {
+                                Text(state.config.proEmail)
+                                    .font(Theme.label(10))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        Spacer()
+                        Button("Deactivate") { state.deactivateLicence() }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        TextField("MCA-… activation code", text: $licence)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Activate") {
+                            state.activateLicence(licence)
+                            if state.isPro { licence = "" }
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(licence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Divider().overlay(Theme.border)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    featureRow("Manual Eco / Full rules", free: "5 apps", pro: "Unlimited")
+                    featureRow("Auto rule (Eco unless frontmost)", free: "—", pro: "Included")
+                    featureRow("Timer, Forever, memory panel, disk scan", free: "Included", pro: "Included")
+                    featureRow("Thermal guard and battery protection", free: "Included", pro: "Included")
+                }
+                if !state.isPro {
+                    Button("Unlock Pro") { state.openUpgrade() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func featureRow(_ name: String, free: String, pro: String) -> some View {
+        HStack {
+            Text(name)
+                .font(Theme.label(10))
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(free)
+                .font(Theme.label(10, weight: .medium))
+                .foregroundStyle(state.isPro ? Theme.muted : Theme.text)
+                .frame(width: 80, alignment: .trailing)
+            Text(pro)
+                .font(Theme.label(10, weight: .semibold))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 80, alignment: .trailing)
+        }
+    }
+
+    private var helperCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "Privileged helper")
+                HStack(alignment: .top, spacing: 10) {
+                    StatusDot(active: state.helperHealthy)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.helperHealthy ? "Helper running" : "Helper not reachable")
+                            .font(Theme.label(12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("The helper owns the one privileged call: sudo pmset disablesleep. Installing it asks for an administrator password once and writes a validated sudoers rule.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let error = state.helperError {
+                            Text(error)
+                                .font(Theme.label(9))
+                                .foregroundStyle(Theme.orange)
+                        }
+                    }
+                    Spacer()
+                    Button("Install / Repair") {
+                        Task { await state.installHelper() }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var windowCard: some View {
+        Card {
+            Toggle(isOn: Binding(
+                get: { state.config.restoreWindow },
+                set: { state.setRestoreWindow($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Restore dashboard size and position")
+                        .font(Theme.label(12, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Saved in config.json on every move or resize.")
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(Theme.teal)
+        }
+    }
+
+    private var nuclearCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "Nuclear")
+                Text("Quits every user app, force-quits stragglers after five seconds, then powers off or restarts. Thaws frozen apps and restores sleep first, so an unsaved-work prompt is never silently skipped.")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    StatusDot(active: state.nuclearReady)
+                    Text(state.nuclearReady ? "Passwordless shutdown ready" : "First press asks for an administrator password once")
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Button("Shut Down…") { confirmNuclear = .shutdown }
+                        .buttonStyle(SecondaryButtonStyle())
+                    Button("Restart…") { confirmNuclear = .restart }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var aboutCard: some View {
+        Card {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("MacClosedAwake \(state.appVersion)")
+                        .font(Theme.label(11, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Native 2.0 · SwiftUI + libproc · no Electron")
+                        .font(Theme.label(9))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button("README") { state.openREADME() }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+    }
+}

@@ -1,0 +1,152 @@
+import SwiftUI
+
+enum DashboardTab: String, CaseIterable, Identifiable {
+    case timer = "Timer"
+    case memory = "Memory & Heat"
+    case core = "Core"
+    case disk = "Disk"
+    case blockers = "Sleep blockers"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .timer: return "timer"
+        case .memory: return "memorychip"
+        case .core: return "cpu"
+        case .disk: return "internaldrive"
+        case .blockers: return "moon.zzz"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct DashboardView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var tab: DashboardTab = DashboardView.initialTab
+
+    /// The window's contentMinSize owns the real minimum; the view must only
+    /// fill it. A view-level minHeight larger than the content area pushes the
+    /// sidebar footer below the window edge. `MCA_SMOKE_TAB` lets a headless
+    /// smoke run open a specific tab for screenshots.
+    private static var initialTab: DashboardTab {
+        guard let raw = ProcessInfo.processInfo.environment["MCA_SMOKE_TAB"] else { return .timer }
+        return DashboardTab(rawValue: raw) ?? .timer
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle()
+                .fill(Theme.border)
+                .frame(width: 1)
+            VStack(spacing: 0) {
+                header
+                Rectangle().fill(Theme.border).frame(height: 1)
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "moon.zzz.fill")
+                    .foregroundStyle(Theme.gold)
+                Text("MacClosedAwake")
+                    .font(Theme.label(14, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            ForEach(DashboardTab.allCases) { item in
+                Button {
+                    tab = item
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: item.icon)
+                            .frame(width: 16)
+                        Text(item.rawValue)
+                            .font(Theme.label(12, weight: tab == item ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(tab == item ? Theme.text : Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(tab == item ? Theme.surface : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+            }
+
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    StatusDot(active: state.helperHealthy)
+                    Text(state.helperHealthy ? "Helper connected" : "Helper unavailable")
+                        .font(Theme.label(10, weight: .medium))
+                        .foregroundStyle(state.helperHealthy ? Theme.muted : Theme.orange)
+                }
+                Text(state.isPro ? "Pro" : "Free")
+                    .font(Theme.label(10, weight: .semibold))
+                    .foregroundStyle(state.isPro ? Theme.gold : Theme.muted)
+            }
+            .padding(14)
+        }
+        .frame(width: 180)
+        .background(Theme.background)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tab.rawValue)
+                    .font(Theme.label(20, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(subtitle)
+                    .font(Theme.label(11))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            if let banner = state.banner {
+                BannerView(text: banner.text, tone: banner.tone)
+                    .frame(maxWidth: 320)
+                    .onTapGesture { state.banner = nil }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var subtitle: String {
+        switch tab {
+        case .timer: return state.statusSubtitle
+        case .memory: return "Measured with libproc — phys_footprint and CPU deltas, not ps averages"
+        case .core: return "Eco biases to efficiency cores; Full restores the OS default"
+        case .disk: return "Read-only scan — only rebuildable caches can be deleted"
+        case .blockers: return "Assertions belong to the process that took them"
+        case .settings: return "Licence, helper, startup and Nuclear"
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch tab {
+        case .timer: TimerTab()
+        case .memory: MemoryTab()
+        case .core: CoreTab()
+        case .disk: DiskTab()
+        case .blockers: SleepBlockersTab()
+        case .settings: SettingsTab()
+        }
+    }
+}

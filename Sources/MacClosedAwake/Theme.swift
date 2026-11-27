@@ -1,0 +1,145 @@
+import SwiftUI
+
+enum Theme {
+    static let background = Color(hex: 0x0D1B2A)
+    static let surface = Color(hex: 0x13233A)
+    static let card = Color(hex: 0x162236)
+    static let border = Color(hex: 0x1E3050)
+    static let text = Color(hex: 0xF5EEDA)
+    static let muted = Color(hex: 0x8A9AB0)
+    static let teal = Color(hex: 0x3A8A8A)
+    static let gold = Color(hex: 0xF0C04A)
+    static let orange = Color(hex: 0xE8935A)
+
+    static let accent = LinearGradient(
+        colors: [gold, orange],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static func number(_ size: CGFloat) -> Font {
+        .system(size: size, weight: .semibold, design: .rounded).monospacedDigit()
+    }
+
+    static func label(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .rounded)
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255,
+            opacity: 1
+        )
+    }
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Theme.label(11, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(Theme.muted)
+            .textCase(.uppercase)
+    }
+}
+
+struct BannerView: View {
+    let text: String
+    let tone: Tone
+
+    enum Tone {
+        case info
+        case warning
+        case error
+
+        var color: Color {
+            switch self {
+            case .info: return Theme.teal
+            case .warning: return Theme.gold
+            case .error: return Color(hex: 0xE06C5A)
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: tone == .error ? "exclamationmark.octagon.fill" : "info.circle.fill")
+                .foregroundStyle(tone.color)
+            Text(text)
+                .font(Theme.label(12))
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(tone.color.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(tone.color.opacity(0.35), lineWidth: 1)
+        )
+    }
+}
+
+struct PrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.label(13, weight: .semibold))
+            .foregroundStyle(Color(hex: 0x1A1206))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Theme.accent)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+struct SecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.label(12, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+struct StatusDot: View {
+    let active: Bool
+
+    var body: some View {
+        Circle()
+            .fill(active ? Theme.teal : Theme.muted)
+            .frame(width: 8, height: 8)
+    }
+}
