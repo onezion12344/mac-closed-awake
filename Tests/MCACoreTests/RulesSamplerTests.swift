@@ -1,0 +1,724 @@
+import Foundation
+import Testing
+@testable import MCACore
+
+// MARK: - Doubles
+
+private struct FakeProcessListing: ProcessListing {
+    var records: [pid_t: ProcessRecord] = [:]
+    var parents: [pid_t: pid_t] = [:]
+
+    func allPids() -> [pid_t] { records.keys.sorted() }
+    func record(for pid: pid_t) -> ProcessRecord? { records[pid] }
+    func parent(of pid: pid_t) -> pid_t? { parents[pid] }
+}
+
+private final class MutableProcessListing: ProcessListing, @unchecked Sendable {
+    var records: [pid_t: ProcessRecord]
+    var parents: [pid_t: pid_t]
+
+    init(records: [pid_t: ProcessRecord], parents: [pid_t: pid_t] = [:]) {
+        self.records = records
+        self.parents = parents
+    }
+
+    func allPids() -> [pid_t] { records.keys.sorted() }
+    func record(for pid: pid_t) -> ProcessRecord? { records[pid] }
+    func parent(of pid: pid_t) -> pid_t? { parents[pid] }
+}
+
+private struct FakeMetrics: SystemMetricsReading {
+    func metrics() -> SystemMetrics {
+        SystemMetrics(
+            totalRAMMB: 16_384,
+            pressureFreePct: 42,
+            swap: SwapMetrics(usedMB: 0, totalMB: 0),
+            disk: DiskUsage(totalGB: 500, freeGB: 20, usedPct: 96),
+            vm: nil
+        )
+    }
+}
+
+private final class RecordingRunner: TaskpolicyRunning, @unchecked Sendable {
+    struct Call: Equatable {
+        let mode: RuleMode
+        let pid: pid_t
+    }
+
+    private let lock = NSLock()
+    private var asyncCalls: [Call] = []
+    private var syncCalls: [Call] = []
+    var succeeds = true
+
+    func apply(_ mode: RuleMode, to pid: pid_t) async -> Bool {
+        lock.withLock {
+            asyncCalls.append(Call(mode: mode, pid: pid))
+            return succeeds
+        }
+    }
+
+    func applySync(_ mode: RuleMode, to pid: pid_t) -> Bool {
+        lock.withLock {
+            syncCalls.append(Call(mode: mode, pid: pid))
+            return succeeds
+        }
+    }
+
+    var calls: [Call] {
+        lock.withLock { asyncCalls }
+    }
+
+    var restored: [Call] {
+        lock.withLock { syncCalls }
+    }
+
+    func modes(for pid: pid_t) -> [RuleMode] {
+        lock.withLock { asyncCalls.filter { $0.pid == pid }.map(\.mode) }
+    }
+}
+
+private struct FakeApps: RunningAppListing {
+    let apps: [RunningApp]
+
+    @MainActor
+    func runningApps() -> [RunningApp] { apps }
+}
+
+private struct FakeTree: ProcessTreeReading {
+    let map: [pid_t: Set<pid_t>]
+
+    func descendants(of root: pid_t) -> Set<pid_t> { map[root] ?? [root] }
+}
+
+private final class MutableClock: @unchecked Sendable {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+    func date() -> Date { now }
+}
+
+private struct FakeSampleProvider: SampleProviding {
+    let snapshot: SampleSnapshot
+
+    func snapshot() async -> SampleSnapshot { snapshot }
+}
+
+private final class MutableThermal: ThermalStateProviding, @unchecked Sendable {
+    var level: ThermalLevel
+    init(_ level: ThermalLevel) { self.level = level }
+    func current() -> ThermalLevel { level }
+}
+
+private actor RecordingNotifier: SessionNotifying {
+    private(set) var notes: [String] = []
+
+    func notify(title: String, body: String) async {
+        notes.append("\(title) — \(body)")
+    }
+}
+
+private func temporaryDirectory() -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("MCACoreTask3-\(UUID().uuidString)", isDirectory: true)
+}
+
+private func sampleApp(
+    _ name: String,
+    cpu: Double,
+    pids: [pid_t],
+    frozen: Bool = false,
+    kind: String = "app"
+) -> SampledApp {
+    SampledApp(
+        name: name,
+        kind: kind,
+        memMB: 10,
+        memPercent: 0.1,
+        cpu: cpu,
+        processCount: pids.count,
+        pids: pids,
+        frozen: frozen,
+        partial: false,
+        core: "full"
+    )
+}
+
+// MARK: - Rules policy
+
+@Suite("Rules policy")
+@MainActor
+struct RulesPolicyTests {
+    @Test("Auto follows focus; Eco and Full are fixed")
+    func desiredModes() {
+        #expect(RulesStore.desiredMode(ruleMode: .eco, isFront: true) == .eco)
+        #expect(RulesStore.desiredMode(ruleMode: .full, isFront: false) == .full)
+        #expect(RulesStore.desiredMode(ruleMode: .auto, isFront: true) == .full)
+        #expect(RulesStore.desiredMode(ruleMode: .auto, isFront: false) == .eco)
+    }
+
+    @Test("Free limit rejects a sixth active rule but not a change to an existing one")
+    func freeLimit() {
+        #expect(RulesStore.validateChange(isPro: false, mode: .eco, existingMode: nil, activeCount: 5) == .limit(5))
+        #expect(RulesStore.validateChange(isPro: false, mode: .eco, existingMode: .eco, activeCount: 5) == .ok(.eco))
+        #expect(RulesStore.validateChange(isPro: false, mode: .full, existingMode: nil, activeCount: 5) == .ok(.full))
+        #expect(RulesStore.validateChange(isPro: false, mode: .auto, existingMode: nil, activeCount: 0) == .pro)
+        #expect(RulesStore.validateChange(isPro: true, mode: .auto, existingMode: nil, activeCount: 99) == .ok(.auto))
+    }
+
+    @Test("Over-limit rules are the newest; the five oldest survive")
+    func allowedOrdering() {
+        var rules: [String: AppRule] = [:]
+        for index in 0 ..< 7 {
+            rules["b\(index)"] = AppRule(mode: .eco, name: "B\(index)", addedAt: Int64(index * 10))
+        }
+        rules["full"] = AppRule(mode: .full, name: "Full", addedAt: 0)
+        let allowed = RulesStore.allowedRuleIds(rules, isPro: false)
+        #expect(allowed == Set(["b0", "b1", "b2", "b3", "b4"]))
+        #expect(RulesStore.allowedRuleIds(rules, isPro: true).count == 8)
+    }
+
+    @Test("Writing a rule preserves an existing rule's name and addedAt")
+    func setPreservesIdentity() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [:]),
+            apps: FakeApps(apps: [])
+        )
+        let first = await store.set(bundleId: "com.foo", name: "Foo", mode: .eco, isPro: false, pids: [100])
+        #expect(first == .ok(.eco))
+        let original = store.rule(for: "com.foo")
+        let second = await store.set(bundleId: "com.foo", mode: .full, isPro: false, pids: [100])
+        #expect(second == .ok(.full))
+        #expect(store.rule(for: "com.foo")?.addedAt == original?.addedAt)
+        #expect(store.rule(for: "com.foo")?.name == "Foo")
+    }
+
+    @Test("The sixth new active rule is rejected and the file is untouched")
+    func limitDoesNotMutate() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rulesURL = dir.appendingPathComponent("core-rules.json")
+        var rules: [String: AppRule] = [:]
+        for index in 0 ..< 5 {
+            rules["bundle\(index)"] = AppRule(mode: .eco, name: "B\(index)", addedAt: Int64(index))
+        }
+        try RulesDocument(rules: rules).save(to: rulesURL)
+        let before = try Data(contentsOf: rulesURL)
+        let store = RulesStore(
+            rulesURL: rulesURL,
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: RecordingRunner(),
+            tree: FakeTree(map: [:]),
+            apps: FakeApps(apps: [])
+        )
+        let result = await store.set(bundleId: "com.sixth", mode: .eco, isPro: false, pids: [100])
+        #expect(result == .limit(5))
+        #expect(try Data(contentsOf: rulesURL) == before)
+        #expect(store.rule(for: "com.sixth") == nil)
+    }
+}
+
+// MARK: - Rules runtime
+
+@Suite("Rules runtime")
+@MainActor
+struct RulesRuntimeTests {
+    @Test("Auto is Full in front and Eco behind; descendants are covered")
+    func autoAndDescendants() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [100: [100, 101]]),
+            apps: FakeApps(apps: [app])
+        )
+        _ = await store.set(bundleId: "com.foo", name: "Foo", mode: .auto, isPro: true, pids: [])
+
+        await store.tick(frontBundleId: "com.foo", isPro: true)
+        #expect(store.lastApplied[100] == .full)
+        #expect(store.lastApplied[101] == .full)
+
+        await store.tick(frontBundleId: "com.other", isPro: true)
+        #expect(store.lastApplied[100] == .eco)
+        #expect(store.lastApplied[101] == .eco)
+        #expect(store.controlled["com.foo"]?.pids == Set([100, 101]))
+    }
+
+    @Test("Removing a rule promotes its pids on the next tick")
+    func removalPromotes() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [100: [100]]),
+            apps: FakeApps(apps: [app])
+        )
+        _ = await store.set(bundleId: "com.foo", mode: .eco, isPro: false, pids: [100])
+        await store.tick(frontBundleId: nil, isPro: false)
+        #expect(store.lastApplied[100] == .eco)
+
+        _ = await store.remove(bundleId: "com.foo")
+        await store.tick(frontBundleId: nil, isPro: false)
+        #expect(runner.modes(for: 100).last == .full)
+        #expect(store.lastApplied[100] == nil)
+        #expect(store.controlled.isEmpty)
+    }
+
+    @Test("A stale applied file is promoted synchronously at init and deleted")
+    func crashRestore() throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let applied = dir.appendingPathComponent("core-applied.json")
+        try JSONSerialization.data(withJSONObject: ["999": "eco"]).write(to: applied)
+
+        let runner = RecordingRunner()
+        _ = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: applied,
+            runner: runner,
+            tree: FakeTree(map: [:]),
+            apps: FakeApps(apps: [])
+        )
+        #expect(runner.restored == [RecordingRunner.Call(mode: .full, pid: 999)])
+        #expect(!FileManager.default.fileExists(atPath: applied.path))
+    }
+
+    @Test("Pinned thermal pids survive tick cleanup and are restored on quit")
+    func pinnedSurvives() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [100: [100]]),
+            apps: FakeApps(apps: [app])
+        )
+        await store.applyPids([777], mode: .eco, keep: true)
+        _ = await store.set(bundleId: "com.foo", mode: .eco, isPro: false, pids: [100])
+        await store.tick(frontBundleId: nil, isPro: false)
+        #expect(store.pinned.contains(777))
+        #expect(store.lastApplied[777] == .eco)
+
+        await store.restoreAll()
+        #expect(store.pinned.isEmpty)
+        #expect(runner.modes(for: 777).last == .full)
+    }
+}
+
+// MARK: - Focus
+
+@Suite("Focus tracking")
+struct FocusTests {
+    @Test("First reading seeds the baseline; only a real change reports")
+    func tracker() {
+        var tracker = FocusTracker()
+        #expect(tracker.update("com.a") == false)
+        #expect(tracker.update("com.a") == false)
+        #expect(tracker.update("com.b") == true)
+        #expect(tracker.update(nil) == true)
+        #expect(tracker.update(nil) == false)
+    }
+}
+
+// MARK: - Process filtering and assertions
+
+@Suite("Process filtering")
+struct ProcessFilterTests {
+    @Test("Outermost app wins, system paths and Apple bundles are hidden")
+    func labels() {
+        let nested = ProcessFilter.label(
+            forPath: "/Applications/Notion.app/Contents/Frameworks/Notion Helper.app/Contents/MacOS/Notion Helper"
+        )
+        #expect(nested == ProcessLabel(name: "Notion", kind: .app))
+
+        #expect(ProcessFilter.label(forPath: "/usr/bin/sleep") == nil)
+        #expect(ProcessFilter.label(forPath: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder") == nil)
+        #expect(ProcessFilter.label(forPath: "/Applications/Foo.app/Contents/Frameworks/com.apple.xpc/Agent") == nil)
+        #expect(ProcessFilter.label(forPath: "/Applications/MacClosedAwake.app/Contents/MacOS/MacClosedAwake") == nil)
+        #expect(ProcessFilter.label(forPath: "/opt/homebrew/bin/rg") == ProcessLabel(name: "rg", kind: .binary))
+        #expect(ProcessFilter.label(forPath: "sleep") == nil)
+    }
+}
+
+@Suite("Sleep assertions")
+struct SleepAssertionTests {
+    @Test("pmset rows parse, deduplicate pid+kind, and accept the legacy kind")
+    func pmsetParsing() {
+        let output = """
+        Assertion status system-wide:
+           BackgroundTask                 0
+           PreventUserIdleSystemSleep     1
+           PreventUserIdleDisplaySleep    0
+           PreventSystemSleep             0
+        Listed by owning process:
+           pid 123(caffeinate): [0x0000000100001234] 00:04:12 PreventUserIdleSystemSleep named: "caffeinate command-line tool"
+           pid 456(Microsoft Edge): [0x0000000100005678] 1:02:03 NoIdleSleepAssertion named: "Playing audio"
+           pid 456(Microsoft Edge): [0x0000000100005678] 1:02:03 NoIdleSleepAssertion named: "Playing audio"
+           pid 789(powerd): [0x0000000100009999] 2:00:00 PreventSystemSleep named: "com.apple.preventSleep"
+        """
+        let rows = SleepAssertionParser.parse(pmset: output)
+        #expect(rows.count == 3)
+        #expect(rows.first { $0.pid == 123 }?.held == "00:04:12")
+        #expect(rows.first { $0.pid == 456 }?.kind == "NoIdleSleepAssertion")
+        #expect(rows.filter { $0.pid == 456 }.count == 1)
+        #expect(rows.first { $0.pid == 789 }?.reason == "com.apple.preventSleep")
+    }
+
+    @Test("Held duration is formatted from the IOKit start date")
+    func iokitParsing() {
+        let started = Date(timeIntervalSince1970: 1_000_000)
+        let now = started.addingTimeInterval(3_723)
+        let dictionary: [String: Any] = [
+            "123": [[
+                "AssertType": "PreventUserIdleSystemSleep",
+                "AssertPID": NSNumber(value: 123),
+                "Process Name": "caffeinate",
+                "AssertName": "caffeinate command-line tool",
+                "AssertStartWhen": started,
+            ]],
+        ]
+        let rows = SleepAssertionParser.parse(iokit: dictionary, now: now)
+        #expect(rows.count == 1)
+        #expect(rows[0].name == "caffeinate")
+        #expect(rows[0].held == "1:02:03")
+        #expect(rows[0].kind == "PreventUserIdleSystemSleep")
+    }
+
+    @Test("Duration formatting crosses minutes and hours")
+    func duration() {
+        let start = Date(timeIntervalSince1970: 0)
+        #expect(SleepAssertionParser.heldDescription(since: start, now: start.addingTimeInterval(59)) == "0:00:59")
+        #expect(SleepAssertionParser.heldDescription(since: start, now: start.addingTimeInterval(3_661)) == "1:01:01")
+        #expect(SleepAssertionParser.heldDescription(since: start, now: start.addingTimeInterval(90_000)) == "25:00:00")
+    }
+}
+
+// MARK: - Sampler
+
+private func record(
+    pid: pid_t,
+    path: String,
+    footprintMB: UInt64,
+    cpuSeconds: Double,
+    status: Int32,
+    priority: Int32,
+    started: Date?
+) -> ProcessRecord {
+    ProcessRecord(
+        pid: pid,
+        path: path,
+        footprintBytes: footprintMB * 1_048_576,
+        residentBytes: 0,
+        cpuTimeNanos: UInt64(cpuSeconds * 1_000_000_000),
+        status: status,
+        priority: priority,
+        startedAt: started
+    )
+}
+
+@Suite("Sampler")
+struct SamplerTests {
+    @Test("First sample is flagged inexact and second uses the delta")
+    func cpuDelta() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let clock = MutableClock(start)
+        let listing = MutableProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Applications/Foo.app/Contents/MacOS/Foo",
+                    footprintMB: 100,
+                    cpuSeconds: 5,
+                    status: 2,
+                    priority: 31,
+                    started: start.addingTimeInterval(-10)
+                ),
+            ],
+            parents: [100: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { clock.date() },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+
+        let first = await sampler.snapshot()
+        #expect(first.cpuExact == false)
+        #expect(first.apps.count == 1)
+        #expect(abs(first.apps[0].cpu - 50) < 0.5)
+
+        clock.now = start.addingTimeInterval(2)
+        listing.records[100] = record(
+            pid: 100,
+            path: "/Applications/Foo.app/Contents/MacOS/Foo",
+            footprintMB: 100,
+            cpuSeconds: 7,
+            status: 2,
+            priority: 31,
+            started: start.addingTimeInterval(-10)
+        )
+        let second = await sampler.snapshot()
+        #expect(second.cpuExact)
+        #expect(abs(second.apps[0].cpu - 100) < 0.5)
+    }
+
+    @Test("Helpers merge into the outermost app and kernel state is aggregated")
+    func groupingAndState() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Applications/Foo.app/Contents/MacOS/Foo",
+                    footprintMB: 100,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 31,
+                    started: start
+                ),
+                101: record(
+                    pid: 101,
+                    path: "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper",
+                    footprintMB: 50,
+                    cpuSeconds: 0,
+                    status: 4,
+                    priority: 4,
+                    started: start
+                ),
+                200: record(
+                    pid: 200,
+                    path: "/usr/bin/thing",
+                    footprintMB: 999,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 31,
+                    started: start
+                ),
+            ],
+            parents: [100: 1, 101: 100]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+        let snapshot = await sampler.snapshot()
+        #expect(snapshot.apps.count == 1)
+        let foo = snapshot.apps[0]
+        #expect(foo.name == "Foo")
+        #expect(foo.memMB == 150)
+        #expect(foo.processCount == 2)
+        #expect(foo.partial)
+        #expect(!foo.frozen)
+        #expect(foo.core == "partial")
+        #expect(snapshot.system.totalRAMMB == 16_384)
+    }
+
+    @Test("Freezing our own process tree is refused")
+    func selfProtection() async {
+        let sampler = Sampler(
+            listing: FakeProcessListing(),
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+        let outcome = await sampler.freeze(sampleApp("Intruder", cpu: 1, pids: [getpid()]))
+        #expect(!outcome.ok)
+        #expect(outcome.error == "Intruder is protected")
+    }
+
+    @Test("Freeze records the group, thaw signals it, init thaws leftovers")
+    func freezeAndThaw() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frozenURL = dir.appendingPathComponent("frozen.json")
+        let signals = SignalRecorder()
+        let sampler = Sampler(
+            listing: FakeProcessListing(),
+            metrics: FakeMetrics(),
+            frozenURL: frozenURL,
+            clock: { Date(timeIntervalSince1970: 500) },
+            signaler: { pids, signal in
+                signals.record(pids: pids, signal: signal)
+                return pids.count
+            },
+            thawOnInit: false
+        )
+        let app = sampleApp("Foo", cpu: 12, pids: [100, 101])
+        let frozenResult = await sampler.freeze(app)
+        #expect(frozenResult.ok)
+        #expect(frozenResult.procs == 2)
+        #expect(await sampler.frozenNames() == ["Foo"])
+        #expect(signals.calls.contains(SignalRecorder.Call(pids: [100, 101], signal: SIGSTOP)))
+
+        let thawed = await sampler.thaw(name: "Foo")
+        #expect(thawed.ok)
+        #expect(await sampler.frozenNames().isEmpty)
+        #expect(signals.calls.last == SignalRecorder.Call(pids: [100, 101], signal: SIGCONT))
+
+        let leftover = ["Foo": ["pids": [202], "at": 1, "memMB": 1]]
+        try JSONSerialization.data(withJSONObject: leftover).write(to: frozenURL)
+        let restarted = Sampler(
+            listing: FakeProcessListing(),
+            metrics: FakeMetrics(),
+            frozenURL: frozenURL,
+            clock: { Date() },
+            signaler: { pids, signal in
+                signals.record(pids: pids, signal: signal)
+                return pids.count
+            },
+            thawOnInit: true
+        )
+        #expect(await restarted.frozenNames().isEmpty)
+        #expect(signals.calls.last == SignalRecorder.Call(pids: [202], signal: SIGCONT))
+    }
+}
+
+private final class SignalRecorder: @unchecked Sendable {
+    struct Call: Equatable {
+        let pids: [pid_t]
+        let signal: Int32
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+
+    func record(pids: [pid_t], signal: Int32) {
+        lock.lock()
+        recorded.append(Call(pids: pids.sorted(), signal: signal))
+        lock.unlock()
+    }
+
+    var calls: [Call] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+}
+
+// MARK: - Thermal
+
+@Suite("Thermal guard")
+@MainActor
+struct ThermalGuardTests {
+    @Test("Candidates exclude the front app, ruled apps, frozen apps, and cap at three")
+    func candidateSelection() {
+        let apps = [
+            sampleApp("Hot", cpu: 90, pids: [1]),
+            sampleApp("Front", cpu: 80, pids: [2]),
+            sampleApp("Ruled", cpu: 70, pids: [3]),
+            sampleApp("Frozen", cpu: 60, pids: [4], frozen: true),
+            sampleApp("Warm", cpu: 20, pids: [5]),
+            sampleApp("Cool", cpu: 3, pids: [6]),
+            sampleApp("Hot2", cpu: 40, pids: [7]),
+            sampleApp("Hot3", cpu: 30, pids: [8]),
+        ]
+        let picked = ThermalGuard.candidates(
+            from: apps,
+            frontName: "Front",
+            hasRule: { $0 == "Ruled" }
+        )
+        #expect(picked.map(\.name) == ["Hot", "Hot2", "Hot3"])
+    }
+
+    @Test("Hot step demotes and pins; a cool step promotes")
+    func stepDemotesAndPromotes() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let rules = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [:]),
+            apps: FakeApps(apps: [])
+        )
+        let apps = [sampleApp("Hot", cpu: 90, pids: [100, 101])]
+        let snapshot = SampleSnapshot(
+            apps: apps,
+            cpuExact: true,
+            system: FakeMetrics().metrics(),
+            timestamp: Date()
+        )
+        let thermal = MutableThermal(.serious)
+        let notifier = RecordingNotifier()
+        let guardrail = ThermalGuard(
+            rules: rules,
+            sampler: FakeSampleProvider(snapshot: snapshot),
+            thermal: thermal,
+            notifier: notifier,
+            enabled: { true },
+            frontName: { "Front" },
+            hasRule: { _ in false }
+        )
+
+        await guardrail.step()
+        #expect(rules.pinned == Set([100, 101]))
+        #expect(runner.modes(for: 100) == [.eco])
+        #expect(await notifier.notes.count == 1)
+
+        thermal.level = .nominal
+        await guardrail.step()
+        #expect(rules.pinned.isEmpty)
+        #expect(runner.modes(for: 100).last == .full)
+        #expect(await notifier.notes.count == 1)
+    }
+
+    @Test("Disabling the guard promotes immediately")
+    func disabledPromotes() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let rules = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: FakeTree(map: [:]),
+            apps: FakeApps(apps: [])
+        )
+        await rules.applyPids([100], mode: .eco, keep: true)
+        let guardrail = ThermalGuard(
+            rules: rules,
+            sampler: FakeSampleProvider(
+                snapshot: SampleSnapshot(
+                    apps: [],
+                    cpuExact: true,
+                    system: FakeMetrics().metrics(),
+                    timestamp: Date()
+                )
+            ),
+            thermal: MutableThermal(.serious),
+            notifier: RecordingNotifier(),
+            enabled: { false },
+            frontName: { nil },
+            hasRule: { _ in false }
+        )
+        await guardrail.step()
+        #expect(rules.pinned.isEmpty)
+        #expect(runner.modes(for: 100).last == .full)
+    }
+}

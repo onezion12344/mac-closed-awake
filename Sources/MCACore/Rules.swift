@@ -1,0 +1,529 @@
+import AppKit
+import Foundation
+
+public enum RuleMode: String, Codable, CaseIterable, Sendable {
+    case full
+    case eco
+    case auto
+}
+
+public struct AppRule: Equatable, Sendable {
+    public var mode: RuleMode
+    public var name: String
+    public var addedAt: Int64
+
+    public init(mode: RuleMode, name: String, addedAt: Int64) {
+        self.mode = mode
+        self.name = name
+        self.addedAt = addedAt
+    }
+}
+
+/// On-disk shape of `core-rules.json`. Unknown modes are dropped exactly as
+/// 1.12 did, so a hand-edited or downgraded file cannot poison the store.
+public struct RulesDocument: Equatable, Sendable {
+    public var version: Int = 1
+    public var rules: [String: AppRule] = [:]
+
+    public init(version: Int = 1, rules: [String: AppRule] = [:]) {
+        self.version = version
+        self.rules = rules
+    }
+
+    public static func load(from url: URL) -> RulesDocument {
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawRules = raw["rules"] as? [String: Any]
+        else { return RulesDocument() }
+        var rules: [String: AppRule] = [:]
+        for (bundleId, value) in rawRules {
+            guard let object = value as? [String: Any],
+                  let modeText = object["mode"] as? String,
+                  let mode = RuleMode(rawValue: modeText)
+            else { continue }
+            let name = object["name"] as? String ?? bundleId
+            let addedAt = (object["addedAt"] as? NSNumber)?.int64Value ?? 0
+            rules[bundleId] = AppRule(mode: mode, name: name, addedAt: addedAt)
+        }
+        return RulesDocument(version: 1, rules: rules)
+    }
+
+    public func save(to url: URL) throws {
+        var encodedRules: [String: [String: Any]] = [:]
+        for (bundleId, rule) in rules {
+            encodedRules[bundleId] = [
+                "mode": rule.mode.rawValue,
+                "name": rule.name,
+                "addedAt": rule.addedAt,
+            ]
+        }
+        let object: [String: Any] = ["version": 1, "rules": encodedRules]
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: url, options: .atomic)
+    }
+}
+
+public struct RunningApp: Equatable, Sendable {
+    public let bundleId: String
+    public let name: String
+    public let pid: pid_t
+    public let bundlePath: String
+
+    public init(bundleId: String, name: String, pid: pid_t, bundlePath: String) {
+        self.bundleId = bundleId
+        self.name = name
+        self.pid = pid
+        self.bundlePath = bundlePath
+    }
+}
+
+public protocol RunningAppListing: Sendable {
+    @MainActor func runningApps() -> [RunningApp]
+}
+
+public struct WorkspaceAppListing: RunningAppListing {
+    public init() {}
+
+    @MainActor
+    public func runningApps() -> [RunningApp] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundleId = app.bundleIdentifier, app.processIdentifier > 1 else { return nil }
+            return RunningApp(
+                bundleId: bundleId,
+                name: app.localizedName ?? bundleId,
+                pid: app.processIdentifier,
+                bundlePath: app.bundleURL?.path ?? ""
+            )
+        }
+    }
+}
+
+public protocol TaskpolicyRunning: Sendable {
+    func apply(_ mode: RuleMode, to pid: pid_t) async -> Bool
+    func applySync(_ mode: RuleMode, to pid: pid_t) -> Bool
+}
+
+public struct TaskpolicyRunner: TaskpolicyRunning {
+    public static let executable = "/usr/sbin/taskpolicy"
+
+    public init() {}
+
+    public func apply(_ mode: RuleMode, to pid: pid_t) async -> Bool {
+        guard Self.isEligible(pid) else { return false }
+        let flag = mode == .eco ? "-b" : "-B"
+        return await Task.detached(priority: .utility) {
+            Self.run(flag: flag, pid: pid)
+        }.value
+    }
+
+    public func applySync(_ mode: RuleMode, to pid: pid_t) -> Bool {
+        guard Self.isEligible(pid) else { return false }
+        return Self.run(flag: mode == .eco ? "-b" : "-B", pid: pid)
+    }
+
+    private static func isEligible(_ pid: pid_t) -> Bool {
+        pid > 1 && pid != getpid() && pid != getppid()
+    }
+
+    private static func run(flag: String, pid: pid_t) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = [flag, "-p", String(pid)]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+}
+
+public protocol ProcessTreeReading: Sendable {
+    func descendants(of root: pid_t) -> Set<pid_t>
+}
+
+public struct LibprocProcessTree: ProcessTreeReading {
+    public init() {}
+
+    public func descendants(of root: pid_t) -> Set<pid_t> {
+        var result: Set<pid_t> = [root]
+        var stack: [pid_t] = [root]
+        while let pid = stack.popLast() {
+            for child in Self.children(of: pid) where !result.contains(child) {
+                result.insert(child)
+                stack.append(child)
+            }
+        }
+        return result
+    }
+
+    static func children(of pid: pid_t) -> [pid_t] {
+        var buffer = [pid_t](repeating: 0, count: 1024)
+        let bytes = proc_listchildpids(pid, &buffer, Int32(buffer.count * MemoryLayout<pid_t>.size))
+        guard bytes > 0 else { return [] }
+        return buffer.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 1 }
+    }
+}
+
+public struct RulesState: Equatable, Sendable {
+    public struct Row: Equatable, Sendable {
+        public let bundleId: String
+        public let name: String
+        public let mode: RuleMode
+        public let addedAt: Int64
+        public let locked: Bool
+    }
+
+    public let rules: [Row]
+    public let limit: Int
+    public let activeCount: Int
+    public let isPro: Bool
+}
+
+public enum RuleChangeResult: Equatable, Sendable {
+    case ok(RuleMode)
+    case invalid
+    case pro
+    case limit(Int)
+}
+
+public enum RulesError: LocalizedError {
+    case saveFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .saveFailed(let detail): return "Could not save core rules: \(detail)"
+        }
+    }
+}
+
+/// The 1.12 rule engine, with the same limits and the same crash safety.
+///
+/// `restoreStale()` runs in `init`: pids demoted by a run that died must be
+/// promoted before any new rule is applied, otherwise they are stranded.
+@MainActor
+public final class RulesStore {
+    public static let freeLimit = 5
+    nonisolated public static let defaultRulesURL = AppConfig.defaultStoreURL()
+        .deletingLastPathComponent()
+        .appendingPathComponent("core-rules.json")
+    nonisolated public static let defaultAppliedURL = AppConfig.defaultStoreURL()
+        .deletingLastPathComponent()
+        .appendingPathComponent("core-applied.json")
+
+    public let rulesURL: URL
+    public let appliedURL: URL
+
+    public private(set) var document: RulesDocument
+    public private(set) var controlled: [String: Controlled] = [:]
+    public private(set) var lastApplied: [pid_t: RuleMode] = [:]
+    public private(set) var pinned: Set<pid_t> = []
+    public private(set) var lastError: String?
+
+    private let runner: TaskpolicyRunning
+    private let tree: ProcessTreeReading
+    private let apps: RunningAppListing
+    private var ticking = false
+
+    public struct Controlled: Equatable, Sendable {
+        public var pids: Set<pid_t>
+        public var root: pid_t
+        public var mode: RuleMode
+    }
+
+    public init(
+        rulesURL: URL = RulesStore.defaultRulesURL,
+        appliedURL: URL = RulesStore.defaultAppliedURL,
+        runner: TaskpolicyRunning = TaskpolicyRunner(),
+        tree: ProcessTreeReading = LibprocProcessTree(),
+        apps: RunningAppListing = WorkspaceAppListing()
+    ) {
+        self.rulesURL = rulesURL
+        self.appliedURL = appliedURL
+        self.runner = runner
+        self.tree = tree
+        self.apps = apps
+        self.document = RulesDocument.load(from: rulesURL)
+        restoreStale()
+    }
+
+    // MARK: - Pure policy
+
+    public static func activeRules(_ rules: [String: AppRule]) -> [(bundleId: String, rule: AppRule)] {
+        rules.compactMap { bundleId, rule in
+            rule.mode != .full ? (bundleId: bundleId, rule: rule) : nil
+        }
+    }
+
+    public static func validateChange(
+        isPro: Bool,
+        mode: RuleMode,
+        existingMode: RuleMode?,
+        activeCount: Int
+    ) -> RuleChangeResult {
+        if mode == .auto && !isPro { return .pro }
+        let wasActive = existingMode != nil && existingMode != .full
+        if !isPro && mode != .full && !wasActive && activeCount >= freeLimit {
+            return .limit(freeLimit)
+        }
+        return .ok(mode)
+    }
+
+    public static func desiredMode(ruleMode: RuleMode, isFront: Bool) -> RuleMode? {
+        switch ruleMode {
+        case .eco: return .eco
+        case .full: return .full
+        case .auto: return isFront ? .full : .eco
+        }
+    }
+
+    public static func allowedRuleIds(_ rules: [String: AppRule], isPro: Bool) -> Set<String> {
+        if isPro { return Set(rules.keys) }
+        let active = activeRules(rules)
+            .sorted { $0.rule.addedAt < $1.rule.addedAt }
+            .prefix(freeLimit)
+            .map(\.bundleId)
+        return Set(active)
+    }
+
+    // MARK: - Queries
+
+    public func state(isPro: Bool) -> RulesState {
+        let allowed = Self.allowedRuleIds(document.rules, isPro: isPro)
+        let rules = document.rules.map { bundleId, rule in
+            RulesState.Row(
+                bundleId: bundleId,
+                name: rule.name,
+                mode: rule.mode,
+                addedAt: rule.addedAt,
+                locked: rule.mode != .full && !allowed.contains(bundleId)
+            )
+        }
+        .sorted { $0.addedAt < $1.addedAt }
+        return RulesState(
+            rules: rules,
+            limit: Self.freeLimit,
+            activeCount: Self.activeRules(document.rules).count,
+            isPro: isPro
+        )
+    }
+
+    public func rule(for bundleId: String) -> AppRule? { document.rules[bundleId] }
+    public func hasRule(bundleId: String) -> Bool { document.rules[bundleId] != nil }
+
+    // MARK: - Mutations
+
+    @discardableResult
+    public func set(
+        bundleId: String,
+        name: String? = nil,
+        mode: RuleMode,
+        isPro: Bool,
+        pids: [pid_t]? = nil
+    ) async -> RuleChangeResult {
+        guard !bundleId.isEmpty else { return .invalid }
+        let existing = document.rules[bundleId]
+        let result = Self.validateChange(
+            isPro: isPro,
+            mode: mode,
+            existingMode: existing?.mode,
+            activeCount: Self.activeRules(document.rules).count
+        )
+        guard case .ok = result else { return result }
+
+        document.rules[bundleId] = AppRule(
+            mode: mode,
+            name: name ?? existing?.name ?? bundleId,
+            addedAt: existing?.addedAt ?? Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        do {
+            try document.save(to: rulesURL)
+        } catch {
+            lastError = error.localizedDescription
+            return .invalid
+        }
+        let targets = pids ?? resolvePids(for: [bundleId])
+        await applyPids(targets, mode: mode == .full ? .full : .eco)
+        return .ok(mode)
+    }
+
+    @discardableResult
+    public func remove(bundleId: String, pids: [pid_t]? = nil) async -> Bool {
+        guard document.rules[bundleId] != nil else { return true }
+        document.rules.removeValue(forKey: bundleId)
+        do {
+            try document.save(to: rulesURL)
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+        if let pids, !pids.isEmpty { await applyPids(pids, mode: .full) }
+        return true
+    }
+
+    // MARK: - Enforcement
+
+    /// One pass of the 2 s rule watcher. Mirrors 1.12: a locked over-limit rule
+    /// is promoted rather than silently enforced; Auto follows the front app.
+    public func tick(frontBundleId: String?, isPro: Bool) async {
+        guard !ticking else { return }
+        if Self.activeRules(document.rules).isEmpty && controlled.isEmpty { return }
+        ticking = true
+        defer { ticking = false }
+
+        let byBundle = Self.outermostApps(apps.runningApps())
+        let allowed = Self.allowedRuleIds(document.rules, isPro: isPro)
+        var targets: [String: (mode: RuleMode, app: RunningApp)] = [:]
+        for app in byBundle.values {
+            guard let rule = document.rules[app.bundleId] else { continue }
+            let mode: RuleMode
+            if rule.mode != .full && !allowed.contains(app.bundleId) {
+                mode = .full
+            } else {
+                mode = Self.desiredMode(ruleMode: rule.mode, isFront: app.bundleId == frontBundleId) ?? .full
+            }
+            targets[app.bundleId] = (mode, app)
+        }
+
+        var promote: [pid_t] = []
+        for (bundleId, record) in controlled where targets[bundleId] == nil {
+            promote.append(contentsOf: record.pids)
+        }
+
+        var nextControlled: [String: Controlled] = [:]
+        for (bundleId, target) in targets {
+            let pids: Set<pid_t>
+            if let previous = controlled[bundleId],
+               previous.root == target.app.pid,
+               previous.mode == target.mode {
+                pids = previous.pids
+            } else {
+                pids = tree.descendants(of: target.app.pid)
+            }
+            nextControlled[bundleId] = Controlled(pids: pids, root: target.app.pid, mode: target.mode)
+            for pid in pids where lastApplied[pid] != target.mode {
+                if await runner.apply(target.mode, to: pid) {
+                    lastApplied[pid] = target.mode
+                }
+            }
+        }
+
+        for pid in promote where lastApplied[pid] != .full {
+            if await runner.apply(.full, to: pid) {
+                lastApplied[pid] = .full
+            }
+        }
+
+        var live: Set<pid_t> = []
+        for record in nextControlled.values { live.formUnion(record.pids) }
+        for pid in Array(lastApplied.keys) where !live.contains(pid) && !pinned.contains(pid) {
+            lastApplied.removeValue(forKey: pid)
+        }
+        saveApplied()
+        controlled = nextControlled
+    }
+
+    /// Applies a mode to an explicit pid list. `keep` pins the pids so a tick's
+    /// bookkeeping cannot forget a thermal demotion that holds no rule.
+    @discardableResult
+    public func applyPids(_ pids: [pid_t], mode: RuleMode, keep: Bool = false) async -> Int {
+        var count = 0
+        for pid in Set(pids) where Self.isEligible(pid) {
+            if await runner.apply(mode, to: pid) {
+                lastApplied[pid] = mode
+                if keep { pinned.insert(pid) } else { pinned.remove(pid) }
+                count += 1
+            }
+        }
+        saveApplied()
+        return count
+    }
+
+    /// Disabling the thermal guard, or a cool machine, promotes every pid the
+    /// guard demoted. Rule pids are untouched: their rule still owns them.
+    public func promotePinned() async {
+        for pid in pinned {
+            if await runner.apply(.full, to: pid) {
+                lastApplied[pid] = .full
+            }
+        }
+        pinned.removeAll()
+        saveApplied()
+    }
+
+    /// Quit path. Promote everything this process ever demoted, including
+    /// thermal pins, then clear the crash-safety file.
+    public func restoreAll() async {
+        var pids: Set<pid_t> = []
+        for record in controlled.values { pids.formUnion(record.pids) }
+        pids.formUnion(lastApplied.keys)
+        pids.formUnion(pinned)
+        for pid in pids {
+            _ = await runner.apply(.full, to: pid)
+        }
+        controlled.removeAll()
+        lastApplied.removeAll()
+        pinned.removeAll()
+        saveApplied()
+    }
+
+    // MARK: - Crash safety
+
+    private func restoreStale() {
+        guard let data = try? Data(contentsOf: appliedURL),
+              let map = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+        else { return }
+        for (key, mode) in map where mode == "eco" {
+            guard let value = Int32(key), Self.isEligible(value) else { continue }
+            _ = runner.applySync(.full, to: value)
+        }
+        try? FileManager.default.removeItem(at: appliedURL)
+    }
+
+    private func saveApplied() {
+        var map: [String: String] = [:]
+        for (pid, mode) in lastApplied where mode == .eco { map[String(pid)] = "eco" }
+        do {
+            try FileManager.default.createDirectory(
+                at: appliedURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try JSONSerialization.data(withJSONObject: map)
+            try data.write(to: appliedURL, options: .atomic)
+        } catch {
+            lastError = "core-applied write failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func resolvePids(for bundleIds: Set<String>) -> [pid_t] {
+        let apps = Self.outermostApps(self.apps.runningApps())
+        return apps.values
+            .filter { bundleIds.contains($0.bundleId) }
+            .flatMap { tree.descendants(of: $0.pid) }
+    }
+
+    static func outermostApps(_ apps: [RunningApp]) -> [String: RunningApp] {
+        var result: [String: RunningApp] = [:]
+        for app in apps {
+            if let previous = result[app.bundleId],
+               previous.bundlePath.count <= app.bundlePath.count {
+                continue
+            }
+            result[app.bundleId] = app
+        }
+        return result
+    }
+
+    private static func isEligible(_ pid: pid_t) -> Bool {
+        pid > 1 && pid != getpid() && pid != getppid()
+    }
+}
