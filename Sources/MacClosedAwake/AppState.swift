@@ -21,6 +21,7 @@ final class AppState: ObservableObject {
     let rules: RulesStore
     let sampler: Sampler
     let helper: HelperClient
+    let installer: HelperInstaller
     let power: PowerReading
     let assertionReader: SleepAssertionReading
     private(set) var thermal: ThermalGuard!
@@ -66,6 +67,7 @@ final class AppState: ObservableObject {
         self.rules = RulesStore()
         self.sampler = Sampler()
         self.helper = HelperClient()
+        self.installer = HelperInstaller()
         self.power = PMSetPowerReader()
         self.assertionReader = IOKitSleepAssertionReader()
         self.sessionSnapshot = session.snapshot
@@ -106,6 +108,7 @@ final class AppState: ObservableObject {
             refreshConfig()
             await refreshHelper()
             await refreshPower()
+            await refreshNuclearReady()
             await refreshMemory()
             refreshRunningApps()
             await rulesTick()
@@ -522,30 +525,146 @@ final class AppState: ObservableObject {
 
     // MARK: - Nuclear
 
+    /// Probes the live sudo grant rather than trusting the persisted flag: the
+    /// user can revoke a sudoers file between launches, and then the first
+    /// press would fail after everything had already been quit.
     func refreshNuclearReady() async {
-        nuclearReady = config.nuclearSudoInstalled
+        let installer = self.installer
+        let available = await Task.detached(priority: .utility) {
+            installer.passwordlessShutdownAvailable()
+        }.value
+        nuclearReady = available
+        if config.nuclearSudoInstalled != available {
+            session.setNuclearSudoInstalled(available)
+            refreshConfig()
+        }
     }
 
     func runNuclear(_ mode: NuclearMode) async {
         guard !busy.contains("nuclear") else { return }
         busy.insert("nuclear")
         defer { busy.remove("nuclear") }
-        // Filled by the Task 5 installer; until then it refuses cleanly rather
-        // than pretending to shut the machine down.
+
+        if !nuclearReady {
+            let installer = self.installer
+            let user = NSUserName()
+            let outcome = await Task.detached(priority: .userInitiated) {
+                installer.installShutdownRule(user: user)
+            }.value
+            guard outcome.ok else {
+                banner = Banner(text: outcome.message, tone: .error)
+                return
+            }
+            await refreshNuclearReady()
+        }
+
         banner = Banner(
-            text: "Nuclear needs the helper/installer task before it can run safely.",
-            tone: .error
+            text: "Restoring sleep, thawing apps, and quitting everything…",
+            tone: .info
         )
+        _ = await sampler.thawAll()
+        await rules.restoreAll()
+        await session.stop(reason: "nuclear")
+
+        let apps = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.processIdentifier != getpid()
+        }
+        for app in apps { app.terminate() }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if apps.allSatisfy({ $0.isTerminated }) { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        for app in apps where !app.isTerminated { app.forceTerminate() }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+
+        let installer = self.installer
+        let restart = mode == .restart
+        let result = await Task.detached(priority: .userInitiated) {
+            installer.shutdown(restart)
+        }.value
+        if !result.ok {
+            // Reaching this line means the Mac is still running, so it is safe
+            // to say why instead of quitting the UI as if power-off had begun.
+            banner = Banner(
+                text: "Shutdown command failed: \(result.output)",
+                tone: .error
+            )
+        }
     }
 
     func installHelper() async {
         guard !busy.contains("helper") else { return }
         busy.insert("helper")
         defer { busy.remove("helper") }
+
+        guard let source = helperSourceURL() else {
+            banner = Banner(
+                text: "This build has no mca-helper binary. Run scripts/build-app.sh, or point MCA_HELPER_SOURCE at one.",
+                tone: .error
+            )
+            return
+        }
+
+        let installer = self.installer
+        let user = NSUserName()
+        let outcome = await Task.detached(priority: .userInitiated) { () -> HelperInstallOutcome in
+            let files = installer.installFiles(source: source)
+            guard files.ok else { return files }
+            let rules = installer.installPrivilegedRules(user: user)
+            guard rules.ok else { return rules }
+            return installer.activate()
+        }.value
+
+        guard outcome.ok else {
+            banner = Banner(text: outcome.message, tone: .error)
+            return
+        }
+
+        var reachable = false
+        for _ in 0..<10 {
+            if (try? await helper.sleepDisabled()) != nil {
+                reachable = true
+                break
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        guard reachable else {
+            let restored = await Task.detached(priority: .userInitiated) {
+                installer.restorePrevious()
+            }.value
+            banner = Banner(
+                text: "Helper v3 did not answer. \(restored.message)",
+                tone: .error
+            )
+            return
+        }
+
+        session.setHelperInstalled(true)
+        await refreshHelper()
+        await refreshNuclearReady()
         banner = Banner(
-            text: "The installer is not wired yet — this build cannot change the privileged helper.",
-            tone: .error
+            text: "Helper v3 installed and answering. Sleep control is ready.",
+            tone: .info
         )
+    }
+
+    /// In an assembled .app the helper sits beside the main binary; while
+    /// running straight out of `.build/debug` it is a sibling. The environment
+    /// override exists for packaging tests that run neither layout.
+    private func helperSourceURL() -> URL? {
+        if let override = ProcessInfo.processInfo.environment["MCA_HELPER_SOURCE"],
+           !override.isEmpty,
+           FileManager.default.isExecutableFile(atPath: override) {
+            return URL(fileURLWithPath: override)
+        }
+        let candidates = [
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mca-helper"),
+            Bundle.main.bundleURL.appendingPathComponent("mca-helper"),
+        ]
+        return candidates.first {
+            FileManager.default.isExecutableFile(atPath: $0.path)
+        }
     }
 
     // MARK: - Return value helpers

@@ -181,6 +181,24 @@ struct SessionStoreTests {
         #expect(try AppConfig.load(from: url).isAwake == false)
     }
 
+    @Test("quitting an idle copy does not restore someone else's sleep session")
+    func quitIdleLeavesSleepAlone() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let helper = RecordingHelper()
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+
+        await store.shutdown()
+
+        #expect(await helper.recorded().isEmpty)
+    }
+
     @Test("forever is stored as remaining -1")
     func foreverPersists() async throws {
         let url = temporaryConfigURL()

@@ -322,9 +322,20 @@ public final class SessionStore {
         saveConfig()
     }
 
+    public func setNuclearSudoInstalled(_ installed: Bool) {
+        config.nuclearSudoInstalled = installed
+        saveConfig()
+    }
+
     /// Called from application termination. It must not throw: nothing can be
     /// reported after the process exits.
+    ///
+    /// Quitting an idle copy must not send ENABLE. Two builds can share the
+    /// same helper socket (a dev copy beside the installed app), and the one
+    /// that did not own the session would otherwise silently restore sleep
+    /// under the one that did.
     public func shutdown() async {
+        guard snapshot.kind != .idle || currentConfig.isAwake else { return }
         await stop(reason: "quit")
     }
 

@@ -1,0 +1,34 @@
+name: Native build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v2.*"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Tests
+        run: ./scripts/test.sh
+
+      - name: App and DMG
+        run: ./scripts/package-dmg.sh
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacClosedAwake-dmg
+          path: |
+            build/*.dmg
+            build/*.dmg.sha256
+          if-no-files-found: error

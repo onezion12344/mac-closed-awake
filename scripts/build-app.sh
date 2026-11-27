@@ -5,43 +5,25 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 swift build --configuration release --product MacClosedAwake
+swift build --configuration release --product mca-helper
 
 APP="$ROOT/build/MacClosedAwake.app"
 CONTENTS="$APP/Contents"
 rm -rf "$APP"
-mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources" "$CONTENTS/Helpers"
 
-BINARY="$(swift build --configuration release --show-bin-path)/MacClosedAwake"
-cp "$BINARY" "$CONTENTS/MacOS/MacClosedAwake"
+BIN="$(swift build --configuration release --show-bin-path)"
+cp "$BIN/MacClosedAwake" "$CONTENTS/MacOS/MacClosedAwake"
+cp "$BIN/mca-helper" "$CONTENTS/Helpers/mca-helper"
+chmod 755 "$CONTENTS/MacOS/MacClosedAwake" "$CONTENTS/Helpers/mca-helper"
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDisplayName</key>
-    <string>MacClosedAwake</string>
-    <key>CFBundleExecutable</key>
-    <string>MacClosedAwake</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.onezion.mac-closed-awake</string>
-    <key>CFBundleName</key>
-    <string>MacClosedAwake</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>2.0.0</string>
-    <key>CFBundleVersion</key>
-    <string>2.0.0</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-</dict>
-</plist>
-PLIST
+cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+plutil -lint "$CONTENTS/Info.plist" >/dev/null
 
-codesign --force --deep -s - "$APP"
+# Sign innermost first. `--deep` is deliberately avoided: it signs whatever it
+# finds, including stray files, instead of only our two binaries.
+codesign --force -s - "$CONTENTS/Helpers/mca-helper"
+codesign --force -s - "$APP"
+
 echo "Built $APP"
+codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Identifier|Signature|TeamIdentifier|flags"
