@@ -11,17 +11,79 @@ private func temporaryConfigURL() -> URL {
 private actor RecordingHelper: HelperSending {
     private(set) var commands: [String] = []
     var failure: Error?
+    private let statusValue: String
+
+    init(statusValue: String = "0") {
+        self.statusValue = statusValue
+    }
 
     func send(_ command: String) async throws -> String {
         commands.append(command)
         if let failure { throw failure }
         switch command {
-        case "STATUS", "LOWPOWER_STATUS": return "0"
+        case "STATUS", "LOWPOWER_STATUS": return statusValue
         default: return "OK"
         }
     }
 
     func recorded() -> [String] { commands }
+}
+
+/// Blocks inside DISABLE so a stop can be interleaved deterministically.
+private actor GatedHelper: HelperSending {
+    private(set) var commands: [String] = []
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func send(_ command: String) async throws -> String {
+        commands.append(command)
+        if command == "DISABLE" {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        return command == "STATUS" ? "0" : "OK"
+    }
+
+    func waitUntilDisable() async {
+        while !commands.contains("DISABLE") { await Task.yield() }
+    }
+
+    func recorded() -> [String] { commands }
+
+    func release() {
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
+/// Blocks inside the power read so checkBattery's await can overlap a stop.
+private actor GatedPower: PowerReading {
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var observers: [CheckedContinuation<Void, Never>] = []
+
+    func snapshot() async -> PowerSnapshot {
+        if !released {
+            await withCheckedContinuation { waiter in
+                waiters.append(waiter)
+                // Wake waitUntilSuspended only after the waiter exists.
+                for observer in observers { observer.resume() }
+                observers.removeAll()
+            }
+        }
+        return PowerSnapshot(onAC: false, percent: 1)
+    }
+
+    func waitUntilSuspended() async {
+        if !waiters.isEmpty { return }
+        await withCheckedContinuation { observer in
+            observers.append(observer)
+        }
+    }
+
+    func release() {
+        released = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
 }
 
 private struct FailingHelper: HelperSending {
@@ -199,6 +261,88 @@ struct SessionStoreTests {
         #expect(await helper.recorded().isEmpty)
     }
 
+    @Test("a stop during an in-flight DISABLE is not undone by the start")
+    func stopDuringDisableWins() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let helper = GatedHelper()
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+
+        let starting = Task { try await store.start(60) }
+        await helper.waitUntilDisable()
+        await store.stop()
+        await helper.release()
+
+        switch await starting.result {
+        case .success:
+            Issue.record("start succeeded even though stop ran first")
+        case .failure:
+            break
+        }
+        #expect(store.snapshot.kind == .idle)
+        #expect(store.currentConfig.isAwake == false)
+        // The stop's ENABLE, then the start's compensating ENABLE. Without the
+        // compensation the last privileged call would leave sleep disabled.
+        #expect(await helper.recorded() == ["DISABLE", "ENABLE", "ENABLE"])
+    }
+
+    @Test("a stop during the battery read cannot leave an orphan grace")
+    func stopDuringBatteryRead() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let power = GatedPower()
+        let store = SessionStore(
+            helper: RecordingHelper(),
+            configURL: url,
+            power: power,
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+        try await store.start(60)
+
+        // The battery check runs on every fifth tick (tickCount % 5), so the
+        // gate is only reached on the fifth call.
+        let ticking = Task {
+            for _ in 0..<5 { await store.tickForTesting() }
+        }
+        await power.waitUntilSuspended()
+        await store.stop()
+        await power.release()
+        await ticking.value
+
+        #expect(store.graceActive == false)
+        #expect(store.snapshot.kind == .idle)
+    }
+
+    @Test("a leftover sleep-disabled flag with no session is cleared at startup")
+    func staleFlagCleared() async throws {
+        // The cleanup is deliberately disabled under MCA_CONFIG_DIR so smoke
+        // copies cannot clear the installed app's live session.
+        guard ProcessInfo.processInfo.environment["MCA_CONFIG_DIR"] == nil else { return }
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let helper = RecordingHelper(statusValue: "1")
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+
+        await store.resumeIfNeeded()
+
+        #expect(await helper.recorded() == ["STATUS", "ENABLE"])
+        #expect(store.currentConfig.isAwake == false)
+        #expect(store.snapshot.kind == .idle)
+    }
+
     @Test("forever is stored as remaining -1")
     func foreverPersists() async throws {
         let url = temporaryConfigURL()
@@ -258,7 +402,9 @@ struct SessionStoreTests {
         )
         await store.resumeIfNeeded()
         #expect(store.snapshot.kind == .idle)
-        #expect(await helper.recorded() == ["ENABLE"])
+        // ENABLE restores sleep for the expired session; STATUS is the idle
+        // copy's stale-flag probe, which finds nothing left to clear.
+        #expect(await helper.recorded() == ["ENABLE", "STATUS"])
         #expect(try AppConfig.load(from: url).isAwake == false)
     }
 

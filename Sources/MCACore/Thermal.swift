@@ -47,7 +47,7 @@ public final class ThermalGuard {
     private let notifier: SessionNotifying
     private let thermal: ThermalStateProviding
     private let enabled: () -> Bool
-    private let frontName: () -> String?
+    private let frontBundleId: () -> String?
     private let hasRule: (String) -> Bool
     private let now: () -> Date
     private var lastNotify: Date?
@@ -61,7 +61,7 @@ public final class ThermalGuard {
         thermal: ThermalStateProviding = ProcessInfoThermalState(),
         notifier: SessionNotifying = NoopNotifier(),
         enabled: @escaping () -> Bool,
-        frontName: @escaping () -> String?,
+        frontBundleId: @escaping () -> String?,
         hasRule: @escaping (String) -> Bool,
         now: @escaping () -> Date = Date.init
     ) {
@@ -70,7 +70,7 @@ public final class ThermalGuard {
         self.thermal = thermal
         self.notifier = notifier
         self.enabled = enabled
-        self.frontName = frontName
+        self.frontBundleId = frontBundleId
         self.hasRule = hasRule
         self.now = now
         self.level = thermal.current()
@@ -123,7 +123,7 @@ public final class ThermalGuard {
         let snapshot = await sampler.snapshot()
         let candidates = Self.candidates(
             from: snapshot.apps,
-            frontName: frontName(),
+            frontBundleId: frontBundleId(),
             hasRule: hasRule
         )
         guard !candidates.isEmpty else { return }
@@ -140,9 +140,14 @@ public final class ThermalGuard {
         }
     }
 
+    /// Identity is the bundle id, never the display name. A front app whose
+    /// name differs from its bundle label (Docker Desktop ships as `Docker`)
+    /// must not be demoted, and a ruled app must not be demoted against its
+    /// rule. Apps without a bundle id cannot own a rule, so only the front
+    /// comparison needs the nil guard — a nil front excludes nothing.
     public static func candidates(
         from apps: [SampledApp],
-        frontName: String?,
+        frontBundleId: String?,
         hasRule: (String) -> Bool,
         limit: Int = maxDemotions
     ) -> [SampledApp] {
@@ -150,9 +155,9 @@ public final class ThermalGuard {
             .filter {
                 $0.cpu >= cpuThreshold
                     && !$0.frozen
-                    && $0.name != frontName
+                    && !(frontBundleId != nil && $0.bundleId == frontBundleId)
                     && !ProcessFilter.neverNames.contains($0.name)
-                    && !hasRule($0.name)
+                    && !($0.bundleId.map(hasRule) ?? false)
             }
             .sorted { $0.cpu > $1.cpu }
             .prefix(limit)

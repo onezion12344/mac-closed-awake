@@ -79,8 +79,10 @@ final class AppState: ObservableObject {
             sampler: sampler,
             notifier: notifier,
             enabled: { [weak self] in self?.config.thermalGuard ?? false },
-            frontName: { [weak self] in self?.frontAppName },
-            hasRule: { [weak self] name in self?.hasRule(named: name) ?? false }
+            frontBundleId: { [weak self] in self?.frontBundleId },
+            hasRule: { [weak self] bundleId in
+                self?.rules.hasRule(bundleId: bundleId) ?? false
+            }
         )
         session.onChange = { [weak self] snapshot in
             guard let self else { return }
@@ -292,13 +294,10 @@ final class AppState: ObservableObject {
 
     // MARK: - Rules
 
-    private var frontAppName: String? {
-        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
-        return front.localizedName
-    }
-
-    private func hasRule(named name: String) -> Bool {
-        runningApps.first { $0.name == name }.map { rules.hasRule(bundleId: $0.bundleId) } ?? false
+    /// Bundle identity, not the display name: the thermal guard compares this
+    /// against `SampledApp.bundleId`, which resolves the same `.app` path.
+    private var frontBundleId: String? {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
 
     private func syncFocusWatcher() {

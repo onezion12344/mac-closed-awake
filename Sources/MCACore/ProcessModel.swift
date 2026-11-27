@@ -201,6 +201,39 @@ public enum ProcessFilter {
     }
 }
 
+/// Resolves a process path to the bundle identifier of its outermost `.app`.
+/// Display names are not identity: "Docker Desktop" can ship as `Docker`, and
+/// iTerm2's bundle is `iTerm`. Rules and the front app are keyed by bundle id,
+/// so anything that compares app identity must use this, not `localizedName`.
+public enum BundleIdentity {
+    public static func bundlePath(forProcessPath path: String) -> String? {
+        let components = path.split(separator: "/")
+        guard let index = components.firstIndex(where: { $0.hasSuffix(".app") }) else {
+            return nil
+        }
+        return "/" + components[...index].joined(separator: "/")
+    }
+
+    public static func bundleId(bundlePath: String) -> String? {
+        let plist = URL(fileURLWithPath: bundlePath)
+            .appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let object = try? PropertyListSerialization.propertyList(
+                  from: data,
+                  format: nil
+              ) as? [String: Any],
+              let identifier = object["CFBundleIdentifier"] as? String,
+              !identifier.isEmpty
+        else { return nil }
+        return identifier
+    }
+
+    public static func bundleId(forProcessPath path: String) -> String? {
+        guard let bundlePath = bundlePath(forProcessPath: path) else { return nil }
+        return bundleId(bundlePath: bundlePath)
+    }
+}
+
 public enum SelfProtection {
     /// Our pid plus every ancestor. Freezing the app that can thaw — or the
     /// shell that launched it — is how a machine becomes unrecoverable.

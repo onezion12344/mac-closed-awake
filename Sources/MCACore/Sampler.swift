@@ -2,6 +2,9 @@ import Foundation
 
 public struct SampledApp: Identifiable, Equatable, Sendable {
     public let name: String
+    /// Bundle id of the outermost `.app`, when the group belongs to one.
+    /// Identity for rules and the front app; `name` is display only.
+    public let bundleId: String?
     /// "app" or "bin", matching the 1.12 memory panel.
     public let kind: String
     public let memMB: Int
@@ -18,6 +21,7 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
 
     public init(
         name: String,
+        bundleId: String? = nil,
         kind: String,
         memMB: Int,
         memPercent: Double,
@@ -29,6 +33,7 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
         core: String
     ) {
         self.name = name
+        self.bundleId = bundleId
         self.kind = kind
         self.memMB = memMB
         self.memPercent = memPercent
@@ -88,6 +93,7 @@ public actor Sampler {
 
     private struct Accumulator {
         var name: String
+        var bundleId: String?
         var kind: String
         var pids: [pid_t] = []
         var memBytes: UInt64 = 0
@@ -106,6 +112,9 @@ public actor Sampler {
     private var previous: (date: Date, cpuByPid: [pid_t: UInt64])?
     private var frozen: [String: FrozenEntry]
     private var lastError: String?
+    /// Bundle path -> identifier ("" means "resolved, none"). Process paths are
+    /// stable for the life of a launch, so one plist read per app is enough.
+    private var bundleIdCache: [String: String] = [:]
 
     public init(
         listing: ProcessListing = LibprocProcessListing(),
@@ -150,7 +159,11 @@ public actor Sampler {
                 now: now
             )
 
-            var group = groups[label.name] ?? Accumulator(name: label.name, kind: label.kind.rawValue)
+            var group = groups[label.name]
+                ?? Accumulator(name: label.name, bundleId: nil, kind: label.kind.rawValue)
+            if group.bundleId == nil, label.kind == .app {
+                group.bundleId = resolvedBundleId(forProcessPath: record.path)
+            }
             group.pids.append(pid)
             group.memBytes += record.footprintBytes
             group.cpu += cpu
@@ -177,6 +190,7 @@ public actor Sampler {
             }
             return SampledApp(
                 name: group.name,
+                bundleId: group.bundleId,
                 kind: group.kind,
                 memMB: memMB,
                 memPercent: (Double(memMB) / Double(totalRAMMB) * 1000).rounded() / 10,
@@ -196,6 +210,18 @@ public actor Sampler {
             system: system,
             timestamp: now
         )
+    }
+
+    private func resolvedBundleId(forProcessPath path: String) -> String? {
+        guard let bundlePath = BundleIdentity.bundlePath(forProcessPath: path) else {
+            return nil
+        }
+        if let cached = bundleIdCache[bundlePath] {
+            return cached.isEmpty ? nil : cached
+        }
+        let identifier = BundleIdentity.bundleId(bundlePath: bundlePath) ?? ""
+        bundleIdCache[bundlePath] = identifier
+        return identifier.isEmpty ? nil : identifier
     }
 
     // MARK: - Freeze / thaw

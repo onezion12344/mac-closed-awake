@@ -123,6 +123,7 @@ private func temporaryDirectory() -> URL {
 
 private func sampleApp(
     _ name: String,
+    bundleId: String? = nil,
     cpu: Double,
     pids: [pid_t],
     frozen: Bool = false,
@@ -130,6 +131,7 @@ private func sampleApp(
 ) -> SampledApp {
     SampledApp(
         name: name,
+        bundleId: bundleId ?? name,
         kind: kind,
         memMB: 10,
         memPercent: 0.1,
@@ -639,10 +641,42 @@ struct ThermalGuardTests {
         ]
         let picked = ThermalGuard.candidates(
             from: apps,
-            frontName: "Front",
+            frontBundleId: "Front",
             hasRule: { $0 == "Ruled" }
         )
         #expect(picked.map(\.name) == ["Hot", "Hot2", "Hot3"])
+    }
+
+    @Test("Identity is the bundle id, never the display name")
+    func candidateIdentityIsBundleId() {
+        let apps = [
+            sampleApp(
+                "Docker Desktop",
+                bundleId: "com.docker.docker",
+                cpu: 90,
+                pids: [1]
+            ),
+            sampleApp(
+                "Ruled",
+                bundleId: "com.example.ruled",
+                cpu: 80,
+                pids: [2]
+            ),
+            sampleApp(
+                "Hot",
+                bundleId: "com.example.hot",
+                cpu: 70,
+                pids: [3]
+            ),
+        ]
+
+        let picked = ThermalGuard.candidates(
+            from: apps,
+            frontBundleId: "com.docker.docker",
+            hasRule: { $0 == "com.example.ruled" }
+        )
+
+        #expect(picked.map(\.name) == ["Hot"])
     }
 
     @Test("Hot step demotes and pins; a cool step promotes")
@@ -672,7 +706,7 @@ struct ThermalGuardTests {
             thermal: thermal,
             notifier: notifier,
             enabled: { true },
-            frontName: { "Front" },
+            frontBundleId: { "Front" },
             hasRule: { _ in false }
         )
 
@@ -714,7 +748,7 @@ struct ThermalGuardTests {
             thermal: MutableThermal(.serious),
             notifier: RecordingNotifier(),
             enabled: { false },
-            frontName: { nil },
+            frontBundleId: { nil },
             hasRule: { _ in false }
         )
         await guardrail.step()

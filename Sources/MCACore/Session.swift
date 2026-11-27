@@ -138,6 +138,12 @@ public final class SessionStore {
     private var graceTask: Task<Void, Never>?
     private var tickCount = 0
     private var isStarting = false
+    /// Bumped by every stop. An in-flight start compares it after each await;
+    /// a stop that lands mid-DISABLE must not be undone by the start resuming.
+    private var generation = 0
+
+    /// The UI and tests read this instead of the task handle.
+    public var graceActive: Bool { graceTask != nil }
 
     public init(
         helper: HelperSending = HelperClient(),
@@ -196,6 +202,18 @@ public final class SessionStore {
             saveConfig()
         }
         guard engine.kind != .idle else {
+            // 1.12's crash cleanup: a flag can outlive the session that set it
+            // (a crash between DISABLE and persistence, or an unclean stop).
+            // With nothing on disk owning it, the Mac would never sleep again.
+            //
+            // Only the copy using the real config directory may do this. A
+            // smoke/dev copy pointed at MCA_CONFIG_DIR must not clear the
+            // installed app's live Forever session over the shared socket.
+            if ProcessInfo.processInfo.environment["MCA_CONFIG_DIR"] == nil,
+               (try? HelperClient.parseFlag(await helper.send("STATUS"))) == true {
+                _ = try? await helper.send("ENABLE")
+                debugLog("cleared a stale sleep-disabled flag with no session")
+            }
             applyDisplay()
             emit()
             return
@@ -221,6 +239,7 @@ public final class SessionStore {
     }
 
     public func stop(reason: String = "") async {
+        generation &+= 1
         timerTask?.cancel()
         timerTask = nil
         cancelGrace()
@@ -348,6 +367,7 @@ public final class SessionStore {
 
         let previousEngine = engine
         let previousConfig = config
+        let token = generation
         var next = engine
         mutate(&next, clock())
         engine = next
@@ -358,8 +378,18 @@ public final class SessionStore {
 
         do {
             _ = try await helper.send("DISABLE")
+            guard token == generation else {
+                // stop() ran while DISABLE was in flight. Its ENABLE came
+                // first, so ours would otherwise leave sleep disabled with no
+                // session owning it.
+                _ = try? await helper.send("ENABLE")
+                throw SessionError.helperUnavailable("Start cancelled.")
+            }
             lastError = nil
         } catch {
+            guard token == generation else {
+                throw SessionError.helperUnavailable("Start cancelled.")
+            }
             engine = previousEngine
             config = previousConfig
             saveConfig()
@@ -424,7 +454,12 @@ public final class SessionStore {
     }
 
     private func checkBattery() async {
+        guard engine.kind != .idle else { return }
         let reading = await power.snapshot()
+        // stop() may have landed while the power read was in flight. Starting
+        // a grace here would leave a timer nothing owns, and its finish would
+        // force-sleep a Mac with no session — or a session started later.
+        guard engine.kind != .idle else { return }
         let action = BatteryGuard.evaluate(
             reading,
             protect: config.batteryProtect,
@@ -447,6 +482,9 @@ public final class SessionStore {
                 title: "🔋 Battery critical — sleeping in 1 minute",
                 body: "Only \(reading.percent ?? 0)% left. Plug in the charger within 60 seconds to keep your Mac awake."
             )
+            // Notification delivery is an await too; re-check before creating
+            // the grace task so a stop during it cannot orphan one.
+            guard engine.kind != .idle, graceTask == nil else { return }
             graceTask = Task { [weak self] in
                 guard let self else { return }
                 do {
@@ -463,7 +501,9 @@ public final class SessionStore {
 
     private func finishGrace() async {
         graceTask = nil
+        guard engine.kind != .idle else { return }
         let reading = await power.snapshot()
+        guard engine.kind != .idle else { return }
         if reading.onAC || (reading.percent ?? 0) > 2 {
             await notifier.notify(
                 title: "Power restored",
