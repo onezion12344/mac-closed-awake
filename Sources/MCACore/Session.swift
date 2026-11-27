@@ -1,0 +1,442 @@
+import Foundation
+
+public enum SessionKind: String, Equatable, Sendable {
+    case idle
+    case timed
+    case forever
+}
+
+public struct SessionSnapshot: Equatable, Sendable {
+    public let kind: SessionKind
+    public let remaining: Int
+    public let totalDuration: Int
+
+    public var isActive: Bool { kind != .idle }
+    public var forever: Bool { kind == .forever }
+
+    public init(kind: SessionKind, remaining: Int, totalDuration: Int) {
+        self.kind = kind
+        self.remaining = remaining
+        self.totalDuration = totalDuration
+    }
+}
+
+/// Pure countdown state. Time is injected so a crash-resume or a missed wake
+/// can be replayed in a unit test without sleeping.
+public struct SessionEngine: Equatable {
+    public private(set) var kind: SessionKind = .idle
+    public private(set) var remaining: Int = 0
+    public private(set) var totalDuration: Int = 0
+    private var lastTick: Date?
+
+    public init() {}
+
+    public var snapshot: SessionSnapshot {
+        SessionSnapshot(kind: kind, remaining: remaining, totalDuration: totalDuration)
+    }
+
+    public mutating func startForever(now: Date) {
+        kind = .forever
+        remaining = -1
+        totalDuration = 0
+        lastTick = now
+    }
+
+    public mutating func startTimed(seconds: Int, now: Date) {
+        guard seconds > 0 else {
+            startForever(now: now)
+            return
+        }
+        kind = .timed
+        remaining = seconds
+        totalDuration = seconds
+        lastTick = now
+    }
+
+    public mutating func stop() {
+        kind = .idle
+        remaining = 0
+        totalDuration = 0
+        lastTick = nil
+    }
+
+    public mutating func restore(isAwake: Bool, remaining: Int, totalDuration: Int, now: Date) {
+        guard isAwake else {
+            stop()
+            return
+        }
+        if remaining < 0 {
+            self.kind = .forever
+            self.remaining = -1
+            self.totalDuration = 0
+        } else if remaining > 0 {
+            self.kind = .timed
+            self.remaining = remaining
+            self.totalDuration = max(totalDuration, remaining)
+        } else {
+            stop()
+            return
+        }
+        lastTick = now
+    }
+
+    /// Advances to `now`. Returns true only on the transition that expires a
+    /// timed session, so the caller re-enables sleep exactly once.
+    @discardableResult
+    public mutating func advance(to now: Date) -> Bool {
+        guard kind != .idle else { return false }
+        guard let previous = lastTick else {
+            lastTick = now
+            return false
+        }
+        let elapsed = Int(now.timeIntervalSince(previous))
+        guard elapsed > 0 else { return false }
+        lastTick = previous.addingTimeInterval(TimeInterval(elapsed))
+        guard kind == .timed else { return false }
+        remaining -= elapsed
+        if remaining <= 0 {
+            stop()
+            return true
+        }
+        return false
+    }
+}
+
+public enum SessionError: LocalizedError {
+    case invalidDuration
+    case helperUnavailable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDuration: return "Duration must be a positive number of seconds."
+        case .helperUnavailable(let detail): return detail
+        }
+    }
+}
+
+/// Owns the session state machine, persistence and its 1 s/5 s loops.
+///
+/// The loop only exists while a session is active. `automaticallyTicks=false`
+/// is for tests: they drive `tickForTesting()` directly and never wait on wall
+/// clock time.
+@MainActor
+public final class SessionStore {
+    public let configURL: URL
+    public private(set) var engine: SessionEngine
+    public private(set) var lastError: String?
+    public var onChange: ((SessionSnapshot) -> Void)?
+
+    private let helper: HelperSending
+    private let power: PowerReading
+    private let display: DisplayAsserting
+    private let notifier: SessionNotifying
+    private let clock: () -> Date
+    private let graceDuration: TimeInterval
+    private let automaticallyTicks: Bool
+    private var config: AppConfig
+    private var timerTask: Task<Void, Never>?
+    private var graceTask: Task<Void, Never>?
+    private var tickCount = 0
+    private var isStarting = false
+
+    public init(
+        helper: HelperSending = HelperClient(),
+        configURL: URL = AppConfig.defaultStoreURL(),
+        power: PowerReading = PMSetPowerReader(),
+        display: DisplayAsserting = DisplayAssertion(),
+        notifier: SessionNotifying = NoopNotifier(),
+        clock: @escaping () -> Date = Date.init,
+        graceDuration: TimeInterval = 60,
+        automaticallyTicks: Bool = true
+    ) {
+        self.helper = helper
+        self.configURL = configURL
+        self.power = power
+        self.display = display
+        self.notifier = notifier
+        self.clock = clock
+        self.graceDuration = graceDuration
+        self.automaticallyTicks = automaticallyTicks
+        self.config = (try? AppConfig.load(from: configURL)) ?? AppConfig()
+        var engine = SessionEngine()
+        engine.restore(
+            isAwake: config.isAwake,
+            remaining: config.remaining,
+            totalDuration: config.totalDuration,
+            now: clock()
+        )
+        self.engine = engine
+    }
+
+    public var snapshot: SessionSnapshot { engine.snapshot }
+    public var remaining: Int { engine.remaining }
+    public var forever: Bool { engine.kind == .forever }
+    public var currentConfig: AppConfig { config }
+
+    /// Picks up a session that was running when the previous process died.
+    public func resumeIfNeeded() async {
+        engine.restore(
+            isAwake: config.isAwake,
+            remaining: config.remaining,
+            totalDuration: config.totalDuration,
+            now: clock()
+        )
+        // A timed session whose remaining time hit zero while the previous
+        // process was dead has already expired; make sure sleep is restored.
+        if config.isAwake && engine.kind == .idle {
+            do {
+                _ = try await helper.send("ENABLE")
+                lastError = nil
+            } catch {
+                lastError = error.localizedDescription
+            }
+            config.isAwake = false
+            config.remaining = 0
+            config.totalDuration = 0
+            saveConfig()
+        }
+        guard engine.kind != .idle else {
+            applyDisplay()
+            emit()
+            return
+        }
+        do {
+            _ = try await helper.send("DISABLE")
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+        applyDisplay()
+        emit()
+        startLoopIfNeeded()
+    }
+
+    public func start(_ seconds: Int) async throws {
+        guard seconds > 0 else { throw SessionError.invalidDuration }
+        try await begin { $0.startTimed(seconds: seconds, now: $1) }
+    }
+
+    public func startForever() async throws {
+        try await begin { $0.startForever(now: $1) }
+    }
+
+    public func stop(reason: String = "") async {
+        timerTask?.cancel()
+        timerTask = nil
+        cancelGrace()
+        do {
+            _ = try await helper.send("ENABLE")
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+        engine.stop()
+        config.isAwake = false
+        config.remaining = 0
+        config.totalDuration = 0
+        applyDisplay()
+        saveConfig()
+        emit()
+        if !reason.isEmpty { debugLog("session stopped: \(reason)") }
+    }
+
+    /// Best-effort invariant enforcement. macOS can clear `disablesleep` after
+    /// maintenance wake, clamshell changes or thermal sleep.
+    public func reconcile() async {
+        guard engine.kind != .idle else { return }
+        do {
+            _ = try await helper.send("DISABLE")
+            if lastError != nil { lastError = nil; emit() }
+        } catch {
+            if lastError != error.localizedDescription {
+                lastError = error.localizedDescription
+                emit()
+            }
+        }
+        await checkBattery()
+    }
+
+    public func tickForTesting() async {
+        await tick()
+    }
+
+    public func setKeepDisplayAwake(_ enabled: Bool) {
+        config.keepDisplayAwake = enabled
+        saveConfig()
+        applyDisplay()
+        emit()
+    }
+
+    /// Called from application termination. It must not throw: nothing can be
+    /// reported after the process exits.
+    public func shutdown() async {
+        await stop(reason: "quit")
+    }
+
+    // MARK: - Internals
+
+    private func begin(_ mutate: (inout SessionEngine, Date) -> Void) async throws {
+        guard !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+
+        let previousEngine = engine
+        let previousConfig = config
+        var next = engine
+        mutate(&next, clock())
+        engine = next
+        config.isAwake = true
+        config.remaining = next.remaining
+        config.totalDuration = next.totalDuration
+        saveConfig()
+
+        do {
+            _ = try await helper.send("DISABLE")
+            lastError = nil
+        } catch {
+            engine = previousEngine
+            config = previousConfig
+            saveConfig()
+            lastError = error.localizedDescription
+            emit()
+            throw SessionError.helperUnavailable(error.localizedDescription)
+        }
+        applyDisplay()
+        emit()
+        startLoopIfNeeded()
+    }
+
+    private func startLoopIfNeeded() {
+        guard automaticallyTicks, timerTask == nil else { return }
+        timerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    return
+                }
+                await self?.tick()
+            }
+        }
+    }
+
+    private func tick() async {
+        guard engine.kind != .idle else { return }
+        let before = engine.snapshot
+        let expired = engine.advance(to: clock())
+        let after = engine.snapshot
+        if after != before || expired {
+            config.remaining = after.remaining
+            config.totalDuration = after.totalDuration
+            saveConfig()
+            emit()
+        }
+        if expired {
+            await expire()
+            return
+        }
+        tickCount += 1
+        if tickCount % 5 == 0 { await reconcile() }
+    }
+
+    private func expire() async {
+        timerTask?.cancel()
+        timerTask = nil
+        do {
+            _ = try await helper.send("ENABLE")
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+        engine.stop()
+        config.isAwake = false
+        config.remaining = 0
+        config.totalDuration = 0
+        applyDisplay()
+        saveConfig()
+        emit()
+    }
+
+    private func checkBattery() async {
+        let reading = await power.snapshot()
+        let action = BatteryGuard.evaluate(
+            reading,
+            protect: config.batteryProtect,
+            graceEnabled: config.sleepGrace,
+            graceActive: graceTask != nil
+        )
+        switch action {
+        case .none:
+            break
+        case .cancelGrace:
+            cancelGrace()
+            if reading.onAC || (reading.percent ?? 0) > 2 {
+                await notifier.notify(
+                    title: "Power restored",
+                    body: "Charger detected — sleep keep-awake continues."
+                )
+            }
+        case .beginGrace:
+            await notifier.notify(
+                title: "🔋 Battery critical — sleeping in 1 minute",
+                body: "Only \(reading.percent ?? 0)% left. Plug in the charger within 60 seconds to keep your Mac awake."
+            )
+            graceTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(max(0, self.graceDuration) * 1_000_000_000))
+                } catch {
+                    return
+                }
+                await self.finishGrace()
+            }
+        case .restoreNow:
+            await restoreForCriticalBattery()
+        }
+    }
+
+    private func finishGrace() async {
+        graceTask = nil
+        let reading = await power.snapshot()
+        if reading.onAC || (reading.percent ?? 0) > 2 {
+            await notifier.notify(
+                title: "Power restored",
+                body: "Charger detected in time — staying awake."
+            )
+            return
+        }
+        await restoreForCriticalBattery()
+    }
+
+    private func restoreForCriticalBattery() async {
+        let forceSleep = config.forceSleep
+        await stop(reason: "critical battery")
+        if forceSleep { _ = try? await helper.send("SLEEPNOW") }
+    }
+
+    private func cancelGrace() {
+        graceTask?.cancel()
+        graceTask = nil
+    }
+
+    private func applyDisplay() {
+        let wanted = engine.kind != .idle && config.keepDisplayAwake
+        display.setDisplayAwake(wanted, reason: "MacClosedAwake keeps the display awake")
+    }
+
+    private func saveConfig() {
+        do {
+            try config.save(to: configURL)
+        } catch {
+            debugLog("config save failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func emit() {
+        onChange?(engine.snapshot)
+    }
+
+    private func debugLog(_ message: String) {
+        FileHandle.standardError.write(Data("[MCA] \(message)\n".utf8))
+    }
+}
