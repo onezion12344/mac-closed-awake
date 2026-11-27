@@ -1,0 +1,193 @@
+import Foundation
+
+public struct WindowBounds: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+/// The on-disk configuration shared with the Electron 1.12 app.
+///
+/// Defaults here are the values `loadConfig()` produced for a fresh install in
+/// 1.12 — not "zero values". Unknown keys are deliberately carried through a
+/// load/save cycle: an older or newer build may own a setting this version does
+/// not know about yet, and saving must not silently delete it.
+public struct AppConfig: Codable, Equatable {
+    public var animationPolicy: String = "strict"
+    public var batteryProtect: Bool = true
+    public var forceSleep: Bool = false
+    public var isAwake: Bool = false
+    public var isPro: Bool = false
+    public var keepDisplayAwake: Bool = true
+    public var licenseKey: String = ""
+    public var nuclearSudoInstalled: Bool = false
+    public var proEmail: String = ""
+    public var remaining: Int = 0
+    public var restoreWindow: Bool = true
+    public var sleepGrace: Bool = true
+    public var thermalGuard: Bool = true
+    public var totalDuration: Int = 0
+    public var windowBounds: WindowBounds?
+    public var helperInstalled: Bool = false
+
+    /// Top-level keys this build does not model. Internal on purpose: callers
+    /// should add a typed property instead of poking at the bag.
+    private var unknown: [String: JSONValue] = [:]
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case animationPolicy, batteryProtect, forceSleep, isAwake, isPro,
+             keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail,
+             remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
+             windowBounds, helperInstalled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let known = try decoder.container(keyedBy: CodingKeys.self)
+        animationPolicy = try known.decodeIfPresent(String.self, forKey: .animationPolicy) ?? "strict"
+        batteryProtect = try known.decodeIfPresent(Bool.self, forKey: .batteryProtect) ?? true
+        forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
+        isAwake = try known.decodeIfPresent(Bool.self, forKey: .isAwake) ?? false
+        isPro = try known.decodeIfPresent(Bool.self, forKey: .isPro) ?? false
+        keepDisplayAwake = try known.decodeIfPresent(Bool.self, forKey: .keepDisplayAwake) ?? true
+        licenseKey = try known.decodeIfPresent(String.self, forKey: .licenseKey) ?? ""
+        nuclearSudoInstalled = try known.decodeIfPresent(Bool.self, forKey: .nuclearSudoInstalled) ?? false
+        proEmail = try known.decodeIfPresent(String.self, forKey: .proEmail) ?? ""
+        remaining = try known.decodeIfPresent(Int.self, forKey: .remaining) ?? 0
+        restoreWindow = try known.decodeIfPresent(Bool.self, forKey: .restoreWindow) ?? true
+        sleepGrace = try known.decodeIfPresent(Bool.self, forKey: .sleepGrace) ?? true
+        thermalGuard = try known.decodeIfPresent(Bool.self, forKey: .thermalGuard) ?? true
+        totalDuration = try known.decodeIfPresent(Int.self, forKey: .totalDuration) ?? 0
+        windowBounds = try known.decodeIfPresent(WindowBounds.self, forKey: .windowBounds)
+        helperInstalled = try known.decodeIfPresent(Bool.self, forKey: .helperInstalled) ?? false
+
+        let all = try decoder.container(keyedBy: AnyCodingKey.self)
+        let knownNames = Set(CodingKeys.allCases.map(\.rawValue))
+        var extras: [String: JSONValue] = [:]
+        for key in all.allKeys where !knownNames.contains(key.stringValue) {
+            extras[key.stringValue] = try all.decode(JSONValue.self, forKey: key)
+        }
+        unknown = extras
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyCodingKey.self)
+        try c.encode(animationPolicy, forKey: AnyCodingKey("animationPolicy"))
+        try c.encode(batteryProtect, forKey: AnyCodingKey("batteryProtect"))
+        try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))
+        try c.encode(isAwake, forKey: AnyCodingKey("isAwake"))
+        try c.encode(isPro, forKey: AnyCodingKey("isPro"))
+        try c.encode(keepDisplayAwake, forKey: AnyCodingKey("keepDisplayAwake"))
+        try c.encode(licenseKey, forKey: AnyCodingKey("licenseKey"))
+        try c.encode(nuclearSudoInstalled, forKey: AnyCodingKey("nuclearSudoInstalled"))
+        try c.encode(proEmail, forKey: AnyCodingKey("proEmail"))
+        try c.encode(remaining, forKey: AnyCodingKey("remaining"))
+        try c.encode(restoreWindow, forKey: AnyCodingKey("restoreWindow"))
+        try c.encode(sleepGrace, forKey: AnyCodingKey("sleepGrace"))
+        try c.encode(thermalGuard, forKey: AnyCodingKey("thermalGuard"))
+        try c.encode(totalDuration, forKey: AnyCodingKey("totalDuration"))
+        if let windowBounds {
+            try c.encode(windowBounds, forKey: AnyCodingKey("windowBounds"))
+        } else {
+            try c.encodeNil(forKey: AnyCodingKey("windowBounds"))
+        }
+        try c.encode(helperInstalled, forKey: AnyCodingKey("helperInstalled"))
+        for (name, value) in unknown {
+            try c.encode(value, forKey: AnyCodingKey(name))
+        }
+    }
+
+    public static func defaultStoreURL() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/mac-closed-awake", isDirectory: true)
+            .appendingPathComponent("config.json", isDirectory: false)
+    }
+
+    public static func load(from url: URL) throws -> AppConfig {
+        guard FileManager.default.fileExists(atPath: url.path) else { return AppConfig() }
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(AppConfig.self, from: data)
+    }
+
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        // `.atomic` writes a sibling temp file and renames it, so a crash can
+        // never leave a half-written config for the next launch to read.
+        try data.write(to: url, options: .atomic)
+    }
+}
+
+// MARK: - Preserving unmodelled data
+
+private struct AnyCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init(_ string: String) {
+        stringValue = string
+        intValue = nil
+    }
+
+    init?(stringValue: String) {
+        self.init(stringValue)
+    }
+
+    init?(intValue: Int) {
+        stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
+/// A minimal JSON tree used only to round-trip unknown config keys.
+private enum JSONValue: Codable, Equatable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() {
+            self = .null
+        } else if let value = try? single.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? single.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? single.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? single.decode([JSONValue].self) {
+            self = .array(value)
+        } else {
+            self = .object(try single.decode([String: JSONValue].self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var single = encoder.singleValueContainer()
+        switch self {
+        case .null: try single.encodeNil()
+        case .bool(let value): try single.encode(value)
+        case .number(let value): try single.encode(value)
+        case .string(let value): try single.encode(value)
+        case .array(let value): try single.encode(value)
+        case .object(let value): try single.encode(value)
+        }
+    }
+}

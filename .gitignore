@@ -5,3 +5,7 @@ landing/remotion/out/
 .env
 *.env
 !worker/.dev.vars.example
+.build/
+build/
+.claude/worktrees/
+.superpowers/
