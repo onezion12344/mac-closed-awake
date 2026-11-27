@@ -90,14 +90,33 @@ public struct WorkspaceAppListing: RunningAppListing {
 
     @MainActor
     public func runningApps() -> [RunningApp] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
-            guard let bundleId = app.bundleIdentifier, app.processIdentifier > 1 else { return nil }
-            return RunningApp(
+        var byBundle: [String: RunningApp] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bundleId = app.bundleIdentifier, app.processIdentifier > 1 else { continue }
+            guard app.activationPolicy != .prohibited else { continue }
+            guard let path = app.bundleURL?.path, !path.isEmpty else { continue }
+            // Apple's own agents (Dock, ControlCenter, loginwindow,
+            // WindowManager, WebKit helpers) are not apps the user assigns a
+            // core policy to. Apple apps with a real window keep their place.
+            if bundleId.hasPrefix("com.apple."), app.activationPolicy != .regular {
+                continue
+            }
+            // One row per bundle id, and the outermost `.app` wins — the same
+            // rule the engine uses. Several processes can report the same id
+            // (Chrome's app and its helpers), and duplicate identities in a
+            // SwiftUI ForEach are undefined behaviour.
+            if let existing = byBundle[bundleId], existing.bundlePath.count <= path.count {
+                continue
+            }
+            byBundle[bundleId] = RunningApp(
                 bundleId: bundleId,
                 name: app.localizedName ?? bundleId,
                 pid: app.processIdentifier,
-                bundlePath: app.bundleURL?.path ?? ""
+                bundlePath: path
             )
+        }
+        return byBundle.values.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
     }
 }
@@ -231,6 +250,7 @@ public final class RulesStore {
     private let tree: ProcessTreeReading
     private let apps: RunningAppListing
     private var ticking = false
+    private var lastSavedApplied: Data?
 
     public struct Controlled: Equatable, Sendable {
         public var pids: Set<pid_t>
@@ -449,6 +469,7 @@ public final class RulesStore {
     /// Disabling the thermal guard, or a cool machine, promotes every pid the
     /// guard demoted. Rule pids are untouched: their rule still owns them.
     public func promotePinned() async {
+        guard !pinned.isEmpty else { return }
         for pid in pinned {
             if await runner.apply(.full, to: pid) {
                 lastApplied[pid] = .full
@@ -490,13 +511,19 @@ public final class RulesStore {
     private func saveApplied() {
         var map: [String: String] = [:]
         for (pid, mode) in lastApplied where mode == .eco { map[String(pid)] = "eco" }
+        // Sorted keys make the bytes deterministic, so an unchanged map is a
+        // byte-identical file and can be skipped. The 2 s tick would otherwise
+        // rewrite this file forever for no reason.
+        guard let data = try? JSONSerialization.data(withJSONObject: map, options: [.sortedKeys]),
+              data != lastSavedApplied
+        else { return }
         do {
             try FileManager.default.createDirectory(
                 at: appliedURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            let data = try JSONSerialization.data(withJSONObject: map)
             try data.write(to: appliedURL, options: .atomic)
+            lastSavedApplied = data
         } catch {
             lastError = "core-applied write failed: \(error.localizedDescription)"
         }

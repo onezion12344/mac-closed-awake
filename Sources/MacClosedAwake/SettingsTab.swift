@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsTab: View {
     @EnvironmentObject private var state: AppState
     @State private var licence = ""
+    @State private var confirmDeactivate = false
     @State private var confirmNuclear: NuclearMode?
 
     var body: some View {
@@ -54,7 +55,7 @@ struct SettingsTab: View {
                             }
                         }
                         Spacer()
-                        Button("Deactivate") { state.deactivateLicence() }
+                        Button("Deactivate") { confirmDeactivate = true }
                             .buttonStyle(SecondaryButtonStyle())
                     }
                 } else {
@@ -83,6 +84,16 @@ struct SettingsTab: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
             }
+        }
+        .confirmationDialog(
+            "Deactivate Pro on this Mac?",
+            isPresented: $confirmDeactivate,
+            titleVisibility: .visible
+        ) {
+            Button("Deactivate", role: .destructive) { state.deactivateLicence() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Auto rules and rules beyond the free limit stop being enforced. You need the activation code again to re-enable Pro.")
         }
     }
 

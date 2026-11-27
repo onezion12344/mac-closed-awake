@@ -12,6 +12,22 @@ struct PopoverView: View {
     ]
 
     var body: some View {
+        // The popover height is clamped to the screen in AppDelegate, so on a
+        // short display or with a banner showing the controls would be clipped.
+        // ViewThatFits keeps the natural height when it fits and falls back to
+        // a scroller when it does not.
+        ViewThatFits(in: .vertical) {
+            content.padding(16)
+            ScrollView(.vertical, showsIndicators: false) {
+                content.padding(16)
+            }
+        }
+        .frame(width: 340)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private var content: some View {
         VStack(spacing: 14) {
             header
             CountdownRing(snapshot: state.sessionSnapshot)
@@ -29,10 +45,6 @@ struct PopoverView: View {
             controls
             footer
         }
-        .padding(16)
-        .frame(width: 340)
-        .background(Theme.background)
-        .preferredColorScheme(.dark)
     }
 
     private var header: some View {

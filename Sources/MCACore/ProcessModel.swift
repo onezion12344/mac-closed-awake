@@ -392,6 +392,17 @@ public struct SleepAssertion: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Executable path for a live pid, read from the kernel rather than from the
+/// assertion text. A pid can be recycled between two `pmset -g assertions`
+/// reads, so anything that signals a pid must re-identify it first.
+public func executablePath(of pid: pid_t) -> String? {
+    guard pid > 1 else { return nil }
+    var buffer = [CChar](repeating: 0, count: 4096)
+    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    guard length > 0 else { return nil }
+    return String(cString: buffer)
+}
+
 public protocol SleepAssertionReading: Sendable {
     func assertions() -> [SleepAssertion]
 }

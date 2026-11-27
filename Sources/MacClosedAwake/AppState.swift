@@ -222,6 +222,14 @@ final class AppState: ObservableObject {
         defer { busy.remove("session") }
         await session.stop()
         refreshConfig()
+        // stop() records a helper failure instead of throwing; without this
+        // the UI would say "restored" while the Mac stays awake.
+        if let error = session.lastError {
+            banner = Banner(
+                text: "Sleep was not restored: \(error). Retry, or use Install / Repair.",
+                tone: .error
+            )
+        }
     }
 
     func setKeepDisplayAwake(_ enabled: Bool) {
@@ -280,7 +288,16 @@ final class AppState: ObservableObject {
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
-        _ = await sampler.thaw(name: name, liveApps: memory?.apps)
+        let outcome = await sampler.thaw(name: name, liveApps: memory?.apps)
+        // A failed SIGCONT means the pids are gone (the app quit while frozen)
+        // or the signal was refused. Either way the row disappears, so say why
+        // instead of letting the app vanish silently.
+        if !outcome.ok {
+            banner = Banner(
+                text: "Could not resume \(name): no running process answered. Its frozen record was cleared.",
+                tone: .warning
+            )
+        }
         await refreshMemory()
     }
 
@@ -397,19 +414,37 @@ final class AppState: ObservableObject {
         "sharingd", "bluetoothd", "configd",
     ]
 
+    /// Identity is the executable path, not the process name: `pmset` prints
+    /// a display name, and a recycled pid would receive the signal otherwise.
+    /// Stop is offered only for caffeinate; Quit only for a regular app.
     func action(for assertion: SleepAssertion) -> BlockerAction {
-        if assertion.name == "caffeinate" { return .stop }
+        guard let path = executablePath(of: assertion.pid) else { return .system }
+        if path == "/usr/bin/caffeinate" { return .stop }
         if Self.systemBlockerNames.contains(assertion.name) { return .system }
-        if NSRunningApplication(processIdentifier: assertion.pid) != nil { return .quit }
-        return .system
+        if path.hasPrefix("/System/") || path.hasPrefix("/usr/") || path.hasPrefix("/sbin/") {
+            return .system
+        }
+        guard let app = NSRunningApplication(processIdentifier: assertion.pid),
+              app.activationPolicy == .regular
+        else { return .system }
+        return .quit
     }
 
     func stopBlocker(_ assertion: SleepAssertion) async {
-        switch action(for: assertion) {
+        // The list can be up to 15 s old. Re-read it and require that this pid
+        // still holds the same assertion before touching it.
+        await refreshAssertions()
+        guard let live = assertions.first(where: {
+            $0.pid == assertion.pid && $0.kind == assertion.kind
+        }) else {
+            banner = Banner(text: "That blocker is gone already.", tone: .info)
+            return
+        }
+        switch action(for: live) {
         case .stop:
-            _ = kill(assertion.pid, SIGTERM)
+            _ = kill(live.pid, SIGTERM)
         case .quit:
-            NSRunningApplication(processIdentifier: assertion.pid)?.terminate()
+            NSRunningApplication(processIdentifier: live.pid)?.terminate()
         case .system:
             return
         }
@@ -638,6 +673,12 @@ final class AppState: ObservableObject {
             )
             return
         }
+
+        // v3 owns the socket. Persistently disable v2/v1 so a reboot cannot
+        // start them again and race for it. Plists stay for manual rollback.
+        await Task.detached(priority: .utility) {
+            installer.retireLegacyHelpers()
+        }.value
 
         session.setHelperInstalled(true)
         await refreshHelper()

@@ -1,8 +1,11 @@
-name: Build & Release
+name: Build & Release (Electron 1.x, frozen)
 
+# 1.12 is frozen at tag `electron-1.12.0`. This workflow only rebuilds the
+# frozen Electron line; `v2.*` tags belong to native-build.yml. Without the
+# narrowing, a v2 tag would publish an Electron DMG under a 2.0 version.
 on:
   push:
-    tags: ['v*']
+    tags: ['v1.*']
   workflow_dispatch:
 
 jobs:

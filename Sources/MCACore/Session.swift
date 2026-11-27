@@ -196,6 +196,16 @@ public final class SessionStore {
             } catch {
                 lastError = error.localizedDescription
             }
+            // A start that landed while ENABLE was in flight now owns the
+            // engine and has persisted its own state. Restore its DISABLE
+            // instead of overwriting the session with idle.
+            guard engine.kind == .idle else {
+                _ = try? await helper.send("DISABLE")
+                applyDisplay()
+                emit()
+                startLoopIfNeeded()
+                return
+            }
             config.isAwake = false
             config.remaining = 0
             config.totalDuration = 0
@@ -210,7 +220,8 @@ public final class SessionStore {
             // smoke/dev copy pointed at MCA_CONFIG_DIR must not clear the
             // installed app's live Forever session over the shared socket.
             if ProcessInfo.processInfo.environment["MCA_CONFIG_DIR"] == nil,
-               (try? HelperClient.parseFlag(await helper.send("STATUS"))) == true {
+               (try? HelperClient.parseFlag(await helper.send("STATUS"))) == true,
+               engine.kind == .idle {
                 _ = try? await helper.send("ENABLE")
                 debugLog("cleared a stale sleep-disabled flag with no session")
             }
@@ -218,8 +229,16 @@ public final class SessionStore {
             emit()
             return
         }
+        let token = generation
         do {
             _ = try await helper.send("DISABLE")
+            guard token == generation, engine.kind != .idle else {
+                // stop() ran while DISABLE was in flight, and its ENABLE came
+                // first. Put sleep back rather than leave it disabled with no
+                // session owning it.
+                _ = try? await helper.send("ENABLE")
+                return
+            }
             lastError = nil
         } catch {
             lastError = error.localizedDescription
@@ -263,8 +282,15 @@ public final class SessionStore {
     /// maintenance wake, clamshell changes or thermal sleep.
     public func reconcile() async {
         guard engine.kind != .idle else { return }
+        let token = generation
         do {
             _ = try await helper.send("DISABLE")
+            // A stop (or an expiry) that landed during the call may have
+            // already sent ENABLE. Ours arrived later, so undo it.
+            guard token == generation, engine.kind != .idle else {
+                _ = try? await helper.send("ENABLE")
+                return
+            }
             if lastError != nil { lastError = nil; emit() }
         } catch {
             if lastError != error.localizedDescription {
@@ -436,6 +462,7 @@ public final class SessionStore {
     }
 
     private func expire() async {
+        let token = generation
         timerTask?.cancel()
         timerTask = nil
         do {
@@ -443,6 +470,14 @@ public final class SessionStore {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+        }
+        // A stop already persisted the idle state and sent its own ENABLE; a
+        // start owns a live session, which this expiry must neither wipe nor
+        // leave with sleep enabled.
+        guard token == generation else { return }
+        guard engine.kind == .idle else {
+            _ = try? await helper.send("DISABLE")
+            return
         }
         engine.stop()
         config.isAwake = false

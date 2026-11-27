@@ -53,6 +53,39 @@ struct HelperInstallerTests {
         return home
     }
 
+    /// A home that already has a helper binary and a v3 agent, so `activate()`
+    /// reaches the launchd sequence. The candidate check and the STATUS probe
+    /// are injected: these tests must never start a real helper.
+    private func makeActivatable(
+        verify: Bool = true,
+        probeReply: String? = nil
+    ) throws -> (home: URL, runner: FakeCommandRunner, installer: HelperInstaller) {
+        let home = try makeHome()
+        let runner = FakeCommandRunner()
+        let installer = HelperInstaller(
+            home: home,
+            runner: runner,
+            uid: 501,
+            probe: { _ in probeReply },
+            verifyCandidate: { _, _ in verify }
+        )
+        try FileManager.default.createDirectory(
+            at: installer.launchAgentURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try installer.launchAgentPlist(helperPath: "/tmp/helper").write(
+            to: installer.launchAgentURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try FileManager.default.createDirectory(
+            at: installer.helperURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: installer.helperURL)
+        return (home, runner, installer)
+    }
+
     @Test("LaunchAgent plist names v3, points at the helper, and keeps it alive")
     func launchAgentPlist() throws {
         let home = try makeHome()
@@ -74,7 +107,7 @@ struct HelperInstallerTests {
         #expect(HelperInstaller.shutdownRule(user: "me") == "me ALL=(ALL) NOPASSWD: /sbin/shutdown\n")
     }
 
-    @Test("PMSET probe asks about the Low Power call, not the bare binary")
+    @Test("PMSET probe asks about every exact call the helper makes")
     func pmsetProbe() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -83,8 +116,26 @@ struct HelperInstallerTests {
 
         #expect(installer.passwordlessPMSetAvailable())
 
-        let probe = try #require(runner.calls.first { $0.executable == "/usr/bin/sudo" })
-        #expect(probe.arguments == ["-n", "-l", "/usr/bin/pmset", "-a", "lowpowermode", "1"])
+        let probes = runner.calls(to: "/usr/bin/sudo")
+            .map(\.arguments)
+            .filter { Array($0.prefix(2)) == ["-n", "-l"] }
+        #expect(probes == [
+            ["-n", "-l", "/usr/bin/pmset", "-a", "disablesleep", "1"],
+            ["-n", "-l", "/usr/bin/pmset", "-a", "lowpowermode", "1"],
+            ["-n", "-l", "/usr/bin/pmset", "-g"],
+        ])
+    }
+
+    @Test("Any missing pmset call means the grant is not sufficient")
+    func pmsetProbeIsConjunctive() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let runner = FakeCommandRunner()
+        // disablesleep is granted, but the Low Power call is not.
+        runner.stub("/usr/bin/pmset -a lowpowermode 1", status: 1)
+        let installer = HelperInstaller(home: home, runner: runner, uid: 501)
+
+        #expect(installer.passwordlessPMSetAvailable() == false)
     }
 
     @Test("Existing grants skip the administrator prompt entirely")
@@ -116,11 +167,16 @@ struct HelperInstallerTests {
         #expect(prompts.count == 1)
         let script = try #require(prompts.first?.arguments.last)
         #expect(script.contains("with administrator privileges"))
-        #expect(script.contains("visudo -cf /tmp/mca-pmset.sudo"))
-        #expect(script.contains("visudo -cf /tmp/mca-shutdown.sudo"))
+        // Both files are staged in a private mktemp directory, validated there,
+        // then installed with install(1). No fixed path in /tmp is ever written.
+        #expect(script.contains("mktemp -d /tmp/mca-sudoers.XXXXXXXX"))
+        #expect(script.contains("trap '/bin/rm -rf"))
+        #expect(script.contains("visudo -cf"))
+        #expect(script.contains("$work/rule"))
         #expect(script.contains(HelperInstaller.pmsetSudoers))
         #expect(script.contains(HelperInstaller.shutdownSudoers))
         #expect(script.contains("install -m 0440 -o root -g wheel"))
+        #expect(script.contains("/tmp/mca-pmset.sudo") == false)
         // Both rules are base64 payloads, so no raw rule text reaches the shell.
         #expect(script.contains("ALL=(ALL) NOPASSWD") == false)
     }
@@ -142,25 +198,33 @@ struct HelperInstallerTests {
         #expect(script.contains(HelperInstaller.pmsetSudoers) == false)
     }
 
-    @Test("A quote in the username travels only inside the encoded payload")
-    func quoteInUsernameIsEncoded() throws {
+    @Test("Account names that could broaden a grant are refused before any prompt")
+    func unsafeUsernameRejected() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let runner = FakeCommandRunner()
-        runner.stub("/usr/bin/pmset -a lowpowermode 1", status: 1)
+        runner.stub("/usr/bin/pmset", status: 1)
         runner.stub("/sbin/shutdown", status: 1)
         let installer = HelperInstaller(home: home, runner: runner, uid: 501)
 
-        _ = installer.installPrivilegedRules(user: "bad\"name")
+        for user in ["bad\"name", "ALL", "all", "a, b", "me all", ""] {
+            let outcome = installer.installPrivilegedRules(user: user)
+            #expect(outcome.ok == false, "\(user) must be refused")
+            #expect(outcome.message.contains("Unsupported account name"))
+        }
+        #expect(runner.calls(to: "/usr/bin/osascript").isEmpty)
+    }
 
-        let script = try #require(runner.calls(to: "/usr/bin/osascript").first?.arguments.last)
-        // The raw name never reaches the shell or the AppleScript source.
-        #expect(script.contains("bad\"name") == false)
-        let marker = "printf '%s' '"
-        let start = try #require(script.range(of: marker)?.upperBound)
-        let end = try #require(script[start...].firstIndex(of: "'"))
-        let decoded = try #require(Data(base64Encoded: String(script[start..<end])))
-        #expect(String(decoding: decoded, as: UTF8.self) == "bad\"name ALL=(ALL) NOPASSWD: /usr/bin/pmset\n")
+    @Test("validUser accepts only plain account names")
+    func validUserPolicy() {
+        #expect(HelperInstaller.validUser("onezion12344"))
+        #expect(HelperInstaller.validUser("first.last-name_1"))
+        #expect(HelperInstaller.validUser("ALL") == false)
+        #expect(HelperInstaller.validUser("all") == false)
+        #expect(HelperInstaller.validUser("me all") == false)
+        #expect(HelperInstaller.validUser("me,other") == false)
+        #expect(HelperInstaller.validUser("me\nroot") == false)
+        #expect(HelperInstaller.validUser("") == false)
     }
 
     @Test("The encoded payload decodes to the exact sudoers line")
@@ -202,6 +266,28 @@ struct HelperInstallerTests {
         #expect(plist.contains(installer.helperURL.path))
     }
 
+    @Test("installFiles replaces an older helper and leaves no staging file")
+    func installFilesReplaces() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appendingPathComponent("source-helper")
+        try Data("#!/bin/sh\necho new\n".utf8).write(to: source)
+        let installer = HelperInstaller(home: home, runner: FakeCommandRunner(), uid: 501)
+        try FileManager.default.createDirectory(
+            at: installer.helperURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("#!/bin/sh\necho old\n".utf8).write(to: installer.helperURL)
+
+        let outcome = installer.installFiles(source: source)
+
+        #expect(outcome.ok)
+        let installed = try String(contentsOf: installer.helperURL, encoding: .utf8)
+        #expect(installed.contains("echo new"))
+        let staging = installer.helperURL.appendingPathExtension("new")
+        #expect(FileManager.default.fileExists(atPath: staging.path) == false)
+    }
+
     @Test("An empty bundled helper is refused before it replaces a working one")
     func emptySourceRefused() throws {
         let home = try makeHome()
@@ -216,49 +302,54 @@ struct HelperInstallerTests {
         #expect(FileManager.default.fileExists(atPath: installer.launchAgentURL.path) == false)
     }
 
-    @Test("activate retires v3, v2 and v1 before bootstrapping the new agent")
+    @Test("activate enables v3, bootstraps it, then retires v2 and v1")
     func activateOrder() throws {
-        let home = try makeHome()
+        let (home, runner, installer) = try makeActivatable()
         defer { try? FileManager.default.removeItem(at: home) }
-        let runner = FakeCommandRunner()
-        let installer = HelperInstaller(home: home, runner: runner, uid: 501)
-        try FileManager.default.createDirectory(
-            at: installer.launchAgentURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try installer.launchAgentPlist(helperPath: "/tmp/helper").write(
-            to: installer.launchAgentURL,
-            atomically: true,
-            encoding: .utf8
-        )
 
         let outcome = installer.activate()
 
         #expect(outcome.ok)
         let launchctl = runner.calls(to: "/bin/launchctl").map(\.text)
-        let firstBootstrap = try #require(launchctl.firstIndex { $0.contains("bootstrap") })
-        for label in ["com.mca.helper.v3", "com.mca.helper.v2", "/com.mca.helper"] {
-            let bootout = try #require(launchctl.firstIndex { $0.contains("bootout") && $0.contains(label) })
-            #expect(bootout < firstBootstrap)
+        #expect(launchctl.contains { $0.contains("enable") && $0.hasSuffix("com.mca.helper.v3") })
+        let bootstrap = try #require(launchctl.firstIndex { $0.contains(" bootstrap ") })
+        #expect(launchctl[bootstrap].contains(installer.launchAgentURL.path))
+        // v2 and v1 are retired only once v3 is up. Retiring them first leaves
+        // the machine with no working helper if the bootstrap then fails.
+        for label in ["com.mca.helper.v2", "gui/501/com.mca.helper"] {
+            let bootout = try #require(launchctl.firstIndex { $0.contains("bootout") && $0.hasSuffix(label) })
+            #expect(bootout > bootstrap)
         }
-        #expect(launchctl[firstBootstrap].contains(installer.launchAgentURL.path))
+    }
+
+    @Test("A candidate that cannot answer STATUS aborts before launchd is touched")
+    func candidateFailureAborts() throws {
+        let (home, runner, installer) = try makeActivatable(verify: false)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let outcome = installer.activate()
+
+        #expect(outcome.ok == false)
+        #expect(outcome.message.contains("previous helper was left running"))
+        #expect(runner.calls(to: "/bin/launchctl").isEmpty)
+    }
+
+    @Test("activate refuses to run when the helper binary is missing")
+    func activateWithoutBinary() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let installer = HelperInstaller(home: home, runner: FakeCommandRunner(), uid: 501)
+
+        let outcome = installer.activate()
+
+        #expect(outcome.ok == false)
+        #expect(outcome.message.contains("missing"))
     }
 
     @Test("A failed bootstrap restores the previous helper instead of leaving none")
     func failedBootstrapRollsBack() throws {
-        let home = try makeHome()
+        let (home, runner, installer) = try makeActivatable(probeReply: "0")
         defer { try? FileManager.default.removeItem(at: home) }
-        let runner = FakeCommandRunner()
-        let installer = HelperInstaller(home: home, runner: runner, uid: 501)
-        try FileManager.default.createDirectory(
-            at: installer.launchAgentURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try installer.launchAgentPlist(helperPath: "/tmp/helper").write(
-            to: installer.launchAgentURL,
-            atomically: true,
-            encoding: .utf8
-        )
         try Data("v2".utf8).write(to: installer.previousAgentURL)
         runner.stub("com.mca.helper.v3.plist", status: 1, output: "Bootstrap failed: 5")
 
@@ -266,8 +357,43 @@ struct HelperInstallerTests {
 
         #expect(outcome.ok == false)
         #expect(outcome.message.contains("Bootstrap failed"))
+        #expect(outcome.message.contains("Restored helper v2"))
         let launchctl = runner.calls(to: "/bin/launchctl").map(\.text)
         #expect(launchctl.contains { $0.contains("bootstrap") && $0.contains("com.mca.helper.v2.plist") })
+    }
+
+    @Test("Rollback that bootstraps but never answers is reported as a failure")
+    func rollbackWithoutAnswer() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let runner = FakeCommandRunner()
+        let installer = HelperInstaller(home: home, runner: runner, uid: 501, probe: { _ in nil })
+        try FileManager.default.createDirectory(
+            at: installer.previousAgentURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("v2".utf8).write(to: installer.previousAgentURL)
+
+        let outcome = installer.restorePrevious()
+
+        #expect(outcome.ok == false)
+        #expect(outcome.message.contains("did not answer STATUS"))
+    }
+
+    @Test("retireLegacyHelpers bootouts and persistently disables v2 and v1")
+    func retireLegacyHelpers() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let runner = FakeCommandRunner()
+        let installer = HelperInstaller(home: home, runner: runner, uid: 501)
+
+        installer.retireLegacyHelpers()
+
+        let launchctl = runner.calls(to: "/bin/launchctl").map(\.text)
+        for label in ["com.mca.helper.v2", "gui/501/com.mca.helper"] {
+            #expect(launchctl.contains { $0.contains("bootout") && $0.hasSuffix(label) })
+            #expect(launchctl.contains { $0.contains("disable") && $0.hasSuffix(label) })
+        }
     }
 
     @Test("Rollback without a v2 agent reports the truth")

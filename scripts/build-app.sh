@@ -25,5 +25,10 @@ plutil -lint "$CONTENTS/Info.plist" >/dev/null
 codesign --force -s - "$CONTENTS/Helpers/mca-helper"
 codesign --force -s - "$APP"
 
+# A bundle that built but fails strict verification would still launch from a
+# dev machine and be rejected on a clean one, so fail here instead.
+codesign --verify --strict "$CONTENTS/Helpers/mca-helper"
+codesign --verify --strict "$APP"
+
 echo "Built $APP"
 codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Identifier|Signature|TeamIdentifier|flags"

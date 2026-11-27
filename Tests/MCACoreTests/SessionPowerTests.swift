@@ -86,6 +86,61 @@ private actor GatedPower: PowerReading {
     }
 }
 
+/// Blocks inside the first call to an armed command, so a race can be
+/// interleaved deterministically after a session already exists.
+private actor GateHelper: HelperSending {
+    private(set) var commands: [String] = []
+    private var armed: String?
+    private var reached = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var observers: [CheckedContinuation<Void, Never>] = []
+
+    func arm(_ command: String) { armed = command }
+
+    func send(_ command: String) async throws -> String {
+        commands.append(command)
+        if command == armed {
+            armed = nil
+            reached = true
+            for observer in observers { observer.resume() }
+            observers.removeAll()
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        return command == "STATUS" ? "0" : "OK"
+    }
+
+    func waitUntilGated() async {
+        if reached { return }
+        await withCheckedContinuation { observers.append($0) }
+    }
+
+    func recorded() -> [String] { commands }
+
+    func release() {
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
+private final class ClockBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now: Date
+
+    init(_ start: Date) { now = start }
+
+    func read() -> Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return now
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        lock.lock()
+        now = now.addingTimeInterval(seconds)
+        lock.unlock()
+    }
+}
+
 private struct FailingHelper: HelperSending {
     struct Failure: LocalizedError {
         var errorDescription: String? { "sudo unavailable" }
@@ -318,6 +373,98 @@ struct SessionStoreTests {
 
         #expect(store.graceActive == false)
         #expect(store.snapshot.kind == .idle)
+    }
+
+    @Test("a stop during reconcile's DISABLE does not leave sleep disabled")
+    func stopDuringReconcile() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let helper = GateHelper()
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+        try await store.start(60)
+        await helper.arm("DISABLE")
+
+        let reconciling = Task { await store.reconcile() }
+        await helper.waitUntilGated()
+        await store.stop()
+        await helper.release()
+        await reconciling.value
+
+        #expect(store.snapshot.kind == .idle)
+        #expect(store.currentConfig.isAwake == false)
+        // DISABLE(start), DISABLE(reconcile), ENABLE(stop), then reconcile's
+        // compensating ENABLE because its DISABLE landed last.
+        #expect(await helper.recorded() == ["DISABLE", "DISABLE", "ENABLE", "ENABLE"])
+    }
+
+    @Test("a stop during resume's DISABLE does not leave sleep disabled")
+    func stopDuringResume() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        var config = AppConfig()
+        config.isAwake = true
+        config.remaining = 42
+        config.totalDuration = 100
+        try config.save(to: url)
+
+        let helper = GateHelper()
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            automaticallyTicks: false
+        )
+        await helper.arm("DISABLE")
+
+        let resuming = Task { await store.resumeIfNeeded() }
+        await helper.waitUntilGated()
+        await store.stop()
+        await helper.release()
+        await resuming.value
+
+        #expect(store.snapshot.kind == .idle)
+        #expect(store.currentConfig.isAwake == false)
+        #expect(await helper.recorded() == ["DISABLE", "ENABLE", "ENABLE"])
+    }
+
+    @Test("an expiry cannot wipe a session started while its ENABLE was in flight")
+    func startDuringExpire() async throws {
+        let url = temporaryConfigURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let clock = ClockBox(Date(timeIntervalSince1970: 1_000_000))
+        let helper = GateHelper()
+        let store = SessionStore(
+            helper: helper,
+            configURL: url,
+            power: FixedPower(value: PowerSnapshot(onAC: true, percent: 100)),
+            display: FakeDisplay(),
+            clock: { clock.read() },
+            automaticallyTicks: false
+        )
+        try await store.start(1)
+        await helper.arm("ENABLE")
+        clock.advance(5)
+
+        let ticking = Task { await store.tickForTesting() }
+        await helper.waitUntilGated()
+        try await store.start(60)
+        await helper.release()
+        await ticking.value
+
+        // The new session owns the Mac, and its DISABLE is the last word.
+        #expect(store.snapshot.kind == .timed)
+        #expect(store.remaining > 0)
+        #expect(store.currentConfig.isAwake)
+        let recorded = await helper.recorded()
+        #expect(recorded.last == "DISABLE")
+        #expect(try AppConfig.load(from: url).isAwake)
     }
 
     @Test("a leftover sleep-disabled flag with no session is cleared at startup")

@@ -237,7 +237,13 @@ struct CoreTab: View {
     }
 
     private func coreState(for row: Row) -> String {
-        state.memory?.apps.first { $0.name == row.name }?.core ?? "—"
+        let apps = state.memory?.apps ?? []
+        // Identity is the bundle id. Falling back to the display name would
+        // paint Docker's badge onto any other process called "Docker".
+        if let match = apps.first(where: { $0.bundleId == row.bundleId }) {
+            return match.core
+        }
+        return apps.first { $0.bundleId == nil && $0.name == row.name }?.core ?? "—"
     }
 
     private func modeControl(row: Row) -> some View {

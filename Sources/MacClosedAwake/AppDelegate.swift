@@ -22,6 +22,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.start()
         installStatusItem()
         observeSession()
+        // Headless helper installation, used by the release verification so
+        // the tested HelperInstaller path runs unchanged. Not a user feature.
+        if ProcessInfo.processInfo.environment["MCA_INSTALL_HELPER"] != nil {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.state.installHelper()
+                let ok = self.state.config.helperInstalled
+                FileHandle.standardError.write(
+                    Data("[MCA] helper install \(ok ? "ok" : "failed")\n".utf8)
+                )
+                exit(ok ? 0 : 1)
+            }
+        }
         if ProcessInfo.processInfo.environment["MCA_SMOKE_DASHBOARD"] != nil {
             presentDashboard(activate: false, forcedSize: NSSize(width: 640, height: 600))
         }
@@ -265,6 +278,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         scheduleSaveFrame()
+    }
+
+    /// A minimised dashboard cannot be looked at, so stop the 10 s sampler
+    /// rather than spending CPU on numbers nobody can see.
+    func windowDidMiniaturize(_ notification: Notification) {
+        guard notification.object as? NSWindow === dashboard else { return }
+        state.setDashboardVisible(false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard notification.object as? NSWindow === dashboard else { return }
+        state.setDashboardVisible(true)
     }
 
     func windowDidResize(_ notification: Notification) {
