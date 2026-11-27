@@ -27,8 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if ProcessInfo.processInfo.environment["MCA_INSTALL_HELPER"] != nil {
             Task { [weak self] in
                 guard let self else { return }
-                await self.state.installHelper()
-                let ok = self.state.config.helperInstalled
+                let ok = await self.state.installHelper()
                 FileHandle.standardError.write(
                     Data("[MCA] helper install \(ok ? "ok" : "failed")\n".utf8)
                 )

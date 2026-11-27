@@ -58,16 +58,20 @@ struct HelperInstallerTests {
     /// are injected: these tests must never start a real helper.
     private func makeActivatable(
         verify: Bool = true,
-        probeReply: String? = nil
+        probeReply: String? = "0"
     ) throws -> (home: URL, runner: FakeCommandRunner, installer: HelperInstaller) {
         let home = try makeHome()
         let runner = FakeCommandRunner()
+        let helperPath = home.appendingPathComponent(".mca/mca-helper").path
         let installer = HelperInstaller(
             home: home,
             runner: runner,
             uid: 501,
             probe: { _ in probeReply },
-            verifyCandidate: { _, _ in verify }
+            verifyCandidate: { _, _ in verify },
+            processPath: { _ in helperPath },
+            socketPresent: { _ in false },
+            servingAttempts: 3
         )
         try FileManager.default.createDirectory(
             at: installer.launchAgentURL.deletingLastPathComponent(),
@@ -83,6 +87,7 @@ struct HelperInstallerTests {
             withIntermediateDirectories: true
         )
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: installer.helperURL)
+        try Data("1234".utf8).write(to: installer.pidFileURL)
         return (home, runner, installer)
     }
 
@@ -98,6 +103,7 @@ struct HelperInstallerTests {
         #expect(plist.contains("<string>/Users/me/.mca/mca-helper</string>"))
         #expect(plist.contains("<key>RunAtLoad</key>"))
         #expect(plist.contains("<key>KeepAlive</key>"))
+        #expect(plist.contains("<key>ThrottleInterval</key>"))
         #expect(plist.contains("<string>Background</string>"))
     }
 
@@ -302,7 +308,7 @@ struct HelperInstallerTests {
         #expect(FileManager.default.fileExists(atPath: installer.launchAgentURL.path) == false)
     }
 
-    @Test("activate enables v3, bootstraps it, then retires v2 and v1")
+    @Test("activate retires v2 and v1 before v3 binds, then verifies v3 serves")
     func activateOrder() throws {
         let (home, runner, installer) = try makeActivatable()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -314,12 +320,70 @@ struct HelperInstallerTests {
         #expect(launchctl.contains { $0.contains("enable") && $0.hasSuffix("com.mca.helper.v3") })
         let bootstrap = try #require(launchctl.firstIndex { $0.contains(" bootstrap ") })
         #expect(launchctl[bootstrap].contains(installer.launchAgentURL.path))
-        // v2 and v1 are retired only once v3 is up. Retiring them first leaves
-        // the machine with no working helper if the bootstrap then fails.
+        // v2 and v1 go first on purpose: the frozen Electron helper unlinks
+        // the shared socket path on exit, and booting it out after v3 bound
+        // the path would delete v3's socket.
         for label in ["com.mca.helper.v2", "gui/501/com.mca.helper"] {
             let bootout = try #require(launchctl.firstIndex { $0.contains("bootout") && $0.hasSuffix(label) })
-            #expect(bootout > bootstrap)
+            #expect(bootout < bootstrap)
         }
+    }
+
+    @Test("v3Serving requires this binary behind the pid file and an answer")
+    func v3Serving() throws {
+        let (home, _, installer) = try makeActivatable()
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        #expect(installer.v3Serving())
+    }
+
+    @Test("A socket answered by another process is not v3 serving")
+    func v3ServingRejectsForeignProcess() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let installer = HelperInstaller(
+            home: home,
+            runner: FakeCommandRunner(),
+            uid: 501,
+            probe: { _ in "0" },
+            processPath: { _ in "/usr/local/bin/node" }
+        )
+        try FileManager.default.createDirectory(
+            at: installer.pidFileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("6607".utf8).write(to: installer.pidFileURL)
+
+        #expect(installer.v3Serving() == false)
+    }
+
+    @Test("No pid file means v3 is not serving, whatever answers the socket")
+    func v3ServingWithoutPidFile() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let installer = HelperInstaller(
+            home: home,
+            runner: FakeCommandRunner(),
+            uid: 501,
+            probe: { _ in "0" },
+            processPath: { _ in home.appendingPathComponent(".mca/mca-helper").path }
+        )
+
+        #expect(installer.v3Serving() == false)
+    }
+
+    @Test("A bootstrapped v3 that never serves rolls back to v2")
+    func bootstrappedButNotServingRollsBack() throws {
+        let (home, runner, installer) = try makeActivatable(probeReply: nil)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data("v2".utf8).write(to: installer.previousAgentURL)
+
+        let outcome = installer.activate()
+
+        #expect(outcome.ok == false)
+        #expect(outcome.message.contains("never answered on its own socket"))
+        let launchctl = runner.calls(to: "/bin/launchctl").map(\.text)
+        #expect(launchctl.contains { $0.contains("bootstrap") && $0.contains("com.mca.helper.v2.plist") })
     }
 
     @Test("A candidate that cannot answer STATUS aborts before launchd is touched")

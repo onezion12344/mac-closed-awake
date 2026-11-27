@@ -62,6 +62,7 @@ public struct HelperInstaller: Sendable {
     public static let currentLabel = "com.mca.helper.v3"
     public static let previousLabel = "com.mca.helper.v2"
     public static let legacyLabel = "com.mca.helper"
+    public static let defaultSocket = "/tmp/com.mca.helper.sock"
     public static let pmsetSudoers = "/etc/sudoers.d/mac-closed-awake-native-pmset"
     public static let shutdownSudoers = "/etc/sudoers.d/mac-closed-awake-shutdown"
 
@@ -71,6 +72,15 @@ public struct HelperInstaller: Sendable {
     /// Reads one STATUS reply from a socket path. Injected in tests so they
     /// never touch the live helper socket.
     public let probe: @Sendable (String) -> String?
+    /// Returns the executable path behind a pid. Injected in tests so a pid
+    /// file can be checked without a real matching process.
+    public let processPath: @Sendable (Int32) -> String?
+    /// Whether the shared socket path exists. Injected in tests so the
+    /// installer never waits on a live socket during a test run.
+    public let socketPresent: @Sendable (String) -> Bool
+    /// How many 50 ms probes wait for v3 to start. Injected in tests so a
+    /// rollback case does not spend the real ten-second throttle window.
+    public let servingAttempts: Int
     /// Spawns the candidate helper on a private socket and returns whether it
     /// answered STATUS. Injected in tests; the default runs the real binary.
     private let verifyCandidate: (@Sendable (URL, String) -> Bool)?
@@ -80,17 +90,27 @@ public struct HelperInstaller: Sendable {
         runner: HelperCommandRunning = ProcessCommandRunner(),
         uid: uid_t = getuid(),
         probe: @escaping @Sendable (String) -> String? = { HelperInstaller.statusOverSocket($0) },
-        verifyCandidate: (@Sendable (URL, String) -> Bool)? = nil
+        verifyCandidate: (@Sendable (URL, String) -> Bool)? = nil,
+        processPath: @escaping @Sendable (Int32) -> String? = { executablePath(of: $0) },
+        socketPresent: @escaping @Sendable (String) -> Bool = { access($0, F_OK) == 0 },
+        servingAttempts: Int = 200
     ) {
         self.home = home
         self.runner = runner
         self.uid = uid
         self.probe = probe
         self.verifyCandidate = verifyCandidate
+        self.processPath = processPath
+        self.socketPresent = socketPresent
+        self.servingAttempts = max(1, servingAttempts)
     }
 
     public var helperURL: URL {
         home.appendingPathComponent(".mca/mca-helper", isDirectory: false)
+    }
+
+    public var pidFileURL: URL {
+        home.appendingPathComponent(".mca/mca-helper.pid", isDirectory: false)
     }
 
     public var launchAgentURL: URL {
@@ -200,6 +220,8 @@ public struct HelperInstaller: Sendable {
             <true/>
             <key>KeepAlive</key>
             <true/>
+            <key>ThrottleInterval</key>
+            <integer>1</integer>
             <key>ProcessType</key>
             <string>Background</string>
             <key>StandardOutPath</key>
@@ -267,9 +289,36 @@ public struct HelperInstaller: Sendable {
         return Self.verifyHelper(binary: helperURL, socketPath: socket, probe: probe)
     }
 
-    /// Replaces v2/v1 only after v3 has answered STATUS. If bootstrap still
-    /// fails, v2 is enabled and re-bootstrapped, and its failure — not just
-    /// the bootstrap error — is reported.
+    /// True when the pid file names a live process running this helper binary
+    /// and that socket answers STATUS.
+    ///
+    /// A bare STATUS reply is not proof that v3 is serving: the frozen Electron
+    /// helper answers on the same path. During an upgrade this check is what
+    /// separates "v3 is up" from "v2 never went away", which the installer
+    /// used to mistake for success.
+    public func v3Serving() -> Bool {
+        guard let text = try? String(contentsOf: pidFileURL, encoding: .utf8) else {
+            return false
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = Int32(trimmed), pid > 1 else { return false }
+        guard let running = processPath(pid) else { return false }
+        let resolvedRunning = URL(fileURLWithPath: running).resolvingSymlinksInPath().path
+        let resolvedHelper = helperURL.resolvingSymlinksInPath().path
+        guard resolvedRunning == resolvedHelper else { return false }
+        guard let reply = probe(Self.defaultSocket) else { return false }
+        return reply == "0" || reply == "1"
+    }
+
+    /// Replaces v2/v1 only after the new binary has proven it can start and
+    /// answer STATUS on a private socket.
+    ///
+    /// Order matters twice. v2/v1 are retired *before* v3 binds: the frozen
+    /// Electron helper unlinks the shared socket path when it exits, so
+    /// booting it out after v3 had bound the path would delete v3's socket
+    /// and leave launchd with a daemon nobody can reach. And v3 counts as
+    /// installed only once `v3Serving()` proves the pid behind the pid file
+    /// is this binary — v2 answering the shared socket is not success.
     public func activate() -> HelperInstallOutcome {
         guard FileManager.default.fileExists(atPath: helperURL.path) else {
             return HelperInstallOutcome(ok: false, message: "Helper binary is missing.")
@@ -281,7 +330,15 @@ public struct HelperInstaller: Sendable {
             )
         }
 
+        for label in [Self.previousLabel, Self.legacyLabel] {
+            _ = runner.run("/bin/launchctl", ["bootout", "gui/\(uid)/\(label)"])
+        }
         _ = runner.run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Self.currentLabel)"])
+        // bootout returns before the old process has finished exiting, and the
+        // legacy helper unlinks the socket path from its exit handler. Binding
+        // v3 before that unlink happens gives v3 a socket that is deleted a
+        // moment later — the daemon runs, and nothing can reach it.
+        waitUntilSocketReleased()
         _ = runner.run("/bin/launchctl", ["enable", "gui/\(uid)/\(Self.currentLabel)"])
         let result = runner.run(
             "/bin/launchctl",
@@ -296,12 +353,52 @@ public struct HelperInstaller: Sendable {
             )
         }
 
-        // The new helper owns the socket. Retire the old agents so they do not
-        // come back at login and race for it.
-        for label in [Self.previousLabel, Self.legacyLabel] {
-            _ = runner.run("/bin/launchctl", ["bootout", "gui/\(uid)/\(label)"])
+        guard waitUntilServing() else {
+            let diagnosis = servingDiagnosis()
+            let restored = restorePrevious()
+            return HelperInstallOutcome(
+                ok: false,
+                message: "Helper v3 bootstrapped but never answered on its own socket (\(diagnosis)). \(restored.message)"
+            )
         }
         return HelperInstallOutcome(ok: true, message: "Helper v3 bootstrapped.")
+    }
+
+    /// What `v3Serving` saw on its last attempt, for the failure message. The
+    /// three conditions fail for different reasons and a bare "not serving"
+    /// cannot tell them apart.
+    private func servingDiagnosis() -> String {
+        let pidText = (try? String(contentsOf: pidFileURL, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "missing"
+        var details = "pid file \(pidText)"
+        if let pid = Int32(pidText), pid > 1 {
+            details += ", process \(processPath(pid) ?? "not found")"
+        }
+        details += ", socket \(probe(Self.defaultSocket) ?? "no answer")"
+        return details
+    }
+
+    /// The helper writes its pid after bind+listen, so a pid whose executable
+    /// is `helperURL` plus a STATUS reply is proof that v3 owns the path.
+    ///
+    /// Ten seconds, not two: a label that was just booted out is subject to
+    /// launchd's respawn throttle, so a fresh bootstrap can return success
+    /// while the process itself starts several seconds later. A two-second
+    /// window treated that throttle as a dead helper and rolled back a
+    /// perfectly good install.
+    private func waitUntilServing() -> Bool {
+        for _ in 0..<servingAttempts {
+            if v3Serving() { return true }
+            usleep(50_000)
+        }
+        return false
+    }
+
+    private func waitUntilSocketReleased() {
+        for _ in 0..<60 {
+            if !socketPresent(Self.defaultSocket) { return }
+            usleep(50_000)
+        }
     }
 
     /// Persistently disables the v2/v1 labels after v3 has been verified over
@@ -329,7 +426,7 @@ public struct HelperInstaller: Sendable {
         }
         // bootstrap success is not the same as the helper answering.
         for _ in 0..<40 {
-            if let reply = probe("/tmp/com.mca.helper.sock"), reply == "0" || reply == "1" {
+            if let reply = probe(Self.defaultSocket), reply == "0" || reply == "1" {
                 return HelperInstallOutcome(ok: true, message: "Restored helper v2.")
             }
             usleep(50_000)
@@ -433,6 +530,9 @@ public struct HelperInstaller: Sendable {
         }
         guard connected == 0 else { return nil }
         guard write(fd, "STATUS\n", 7) == 7 else { return nil }
+        // The native helper reads a request until EOF before it answers. Without
+        // this half-close it waits for a timeout and the probe gives up first.
+        Darwin.shutdown(fd, SHUT_WR)
 
         var buffer = [UInt8](repeating: 0, count: 256)
         let count = read(fd, &buffer, buffer.count)

@@ -247,8 +247,16 @@ public actor Sampler {
             return FreezeOutcome(ok: false, procs: 0, error: "\(app.name) is protected")
         }
         let signalled = signaler(pids, SIGSTOP)
-        guard signalled > 0 else {
-            return FreezeOutcome(ok: false, procs: 0, error: "could not signal the app")
+        // Never half-freeze: a group with one unsignalled member leaves a
+        // wedged UI next to a still-running helper. Undo what we stopped and
+        // report the app as untouched.
+        guard signalled == pids.count else {
+            if signalled > 0 { _ = signaler(pids, SIGCONT) }
+            return FreezeOutcome(
+                ok: false,
+                procs: 0,
+                error: "could not freeze every part of \(app.name); nothing was frozen"
+            )
         }
         frozen[app.name] = FrozenEntry(
             pids: pids,

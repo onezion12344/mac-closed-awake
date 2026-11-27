@@ -86,7 +86,17 @@ final class AppState: ObservableObject {
         )
         session.onChange = { [weak self] snapshot in
             guard let self else { return }
+            let wasActive = self.sessionSnapshot.isActive
             if snapshot != self.sessionSnapshot { self.sessionSnapshot = snapshot }
+            // An expiry ends the session inside SessionStore, not through
+            // stopSession(). If its final ENABLE failed, the Mac is still
+            // awake and nothing else would say so.
+            if wasActive, !snapshot.isActive, let error = self.session.lastError {
+                self.banner = Banner(
+                    text: "Sleep was not restored: \(error). Retry, or use Install / Repair.",
+                    tone: .error
+                )
+            }
             let latest = self.session.currentConfig
             if latest != self.config { self.config = latest }
         }
@@ -627,8 +637,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    func installHelper() async {
-        guard !busy.contains("helper") else { return }
+    @discardableResult
+    func installHelper() async -> Bool {
+        let log: @Sendable (String) -> Void = { text in
+            FileHandle.standardError.write(Data("[MCA] helper install: \(text)\n".utf8))
+        }
+        guard !busy.contains("helper") else {
+            log("already running")
+            return false
+        }
         busy.insert("helper")
         defer { busy.remove("helper") }
 
@@ -637,27 +654,37 @@ final class AppState: ObservableObject {
                 text: "This build has no mca-helper binary. Run scripts/build-app.sh, or point MCA_HELPER_SOURCE at one.",
                 tone: .error
             )
-            return
+            log("no helper binary in the bundle")
+            return false
         }
 
         let installer = self.installer
         let user = NSUserName()
         let outcome = await Task.detached(priority: .userInitiated) { () -> HelperInstallOutcome in
             let files = installer.installFiles(source: source)
+            log("files ok=\(files.ok) \(files.message)")
             guard files.ok else { return files }
             let rules = installer.installPrivilegedRules(user: user)
+            log("rules ok=\(rules.ok) \(rules.message)")
             guard rules.ok else { return rules }
-            return installer.activate()
+            let activated = installer.activate()
+            log("activate ok=\(activated.ok) \(activated.message)")
+            return activated
         }.value
 
         guard outcome.ok else {
             banner = Banner(text: outcome.message, tone: .error)
-            return
+            return false
         }
 
+        // The shared socket alone is not proof: v2 answers there too. v3's pid
+        // file naming this binary's path is what makes the answer v3's.
         var reachable = false
         for _ in 0..<10 {
-            if (try? await helper.sleepDisabled()) != nil {
+            let serving = await Task.detached(priority: .userInitiated) {
+                installer.v3Serving()
+            }.value
+            if serving {
                 reachable = true
                 break
             }
@@ -671,7 +698,8 @@ final class AppState: ObservableObject {
                 text: "Helper v3 did not answer. \(restored.message)",
                 tone: .error
             )
-            return
+            log("v3Serving failed; \(restored.message)")
+            return false
         }
 
         // v3 owns the socket. Persistently disable v2/v1 so a reboot cannot
@@ -687,6 +715,8 @@ final class AppState: ObservableObject {
             text: "Helper v3 installed and answering. Sleep control is ready.",
             tone: .info
         )
+        log("ok")
+        return true
     }
 
     /// In an assembled .app the helper sits beside the main binary; while

@@ -553,6 +553,31 @@ struct SamplerTests {
         #expect(outcome.error == "Intruder is protected")
     }
 
+    @Test("A group that cannot be frozen whole is left untouched")
+    func partialFreezeRefused() async {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let signals = SignalRecorder()
+        let sampler = Sampler(
+            listing: FakeProcessListing(),
+            metrics: FakeMetrics(),
+            frozenURL: dir.appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { pids, signal in
+                signals.record(pids: pids, signal: signal)
+                return signal == SIGSTOP ? max(0, pids.count - 1) : pids.count
+            },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.freeze(sampleApp("Foo", cpu: 12, pids: [100, 101]))
+
+        #expect(!outcome.ok)
+        #expect(outcome.procs == 0)
+        #expect(await sampler.frozenNames().isEmpty)
+        #expect(signals.calls.contains(SignalRecorder.Call(pids: [100, 101], signal: SIGCONT)))
+    }
+
     @Test("Freeze records the group, thaw signals it, init thaws leftovers")
     func freezeAndThaw() async throws {
         let dir = temporaryDirectory()

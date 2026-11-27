@@ -127,16 +127,36 @@ private func acceptLoop() {
             if errno == EINTR { continue }
             break
         }
-        serve(client)
+        // One client that connects and never writes must not block every
+        // other command for the 30 s receive timeout. 1.12's Node server was
+        // concurrent per connection; match it.
+        DispatchQueue.global(qos: .utility).async {
+            serve(client)
+        }
     }
+}
+
+/// True when the socket path still names the socket this process bound.
+///
+/// During an upgrade the new helper unlinks the old path and binds its own.
+/// The old helper's SIGTERM handler must not then delete the new helper's
+/// socket, which would leave a running daemon nobody can reach.
+private func ownsSocketPath() -> Bool {
+    guard serverFD >= 0 else { return false }
+    var pathInfo = stat()
+    var socketInfo = stat()
+    guard lstat(socketPath, &pathInfo) == 0, fstat(serverFD, &socketInfo) == 0 else {
+        return false
+    }
+    return pathInfo.st_dev == socketInfo.st_dev && pathInfo.st_ino == socketInfo.st_ino
 }
 
 private func shutdownHelper() {
     if serverFD >= 0 {
+        if ownsSocketPath() { unlink(socketPath) }
         close(serverFD)
         serverFD = -1
     }
-    unlink(socketPath)
     if socketPath == "/tmp/com.mca.helper.sock" {
         try? FileManager.default.removeItem(at: pidFileURL())
     }
