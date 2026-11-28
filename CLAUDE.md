@@ -1,9 +1,10 @@
 # MacClosedAwake — Native 2.0
 
-One-click Mac sleep prevention — a native menu-bar app (AppKit + SwiftUI), a
-socket helper, an MCP server and a Claude Code skill. Electron 1.12 is frozen
-at tag `electron-1.12.0`; its source still sits at the repo root for reference
-but is no longer built or shipped.
+One-click Mac sleep prevention — a normal native app (AppKit + SwiftUI) with
+a Dock icon, dashboard window and menu-bar shortcut, a socket helper, an MCP
+server and a Claude Code skill. Electron 1.12 is frozen at tag
+`electron-1.12.0`; its source still sits at the repo root for reference but is
+no longer built or shipped.
 
 ## Architecture
 
@@ -34,9 +35,15 @@ Three interfaces, one backend:
 
 | Interface | Entry | For |
 |-----------|-------|-----|
-| **App** | status item click → popover; right-click → menu; dashboard | End users |
+| **App** | Dock icon / Finder opens the dashboard; status item click → popover; right-click → menu | End users |
 | **MCP server** | `bun run mcp/server.ts` | AI agents — `sleep_disable/…` tools |
 | **Skill** | `/sleep-control` | Claude Code — natural language → MCP calls |
+
+The app is a regular foreground app (`LSUIElement = false`): launching it
+opens the dashboard, closing the window keeps it running, and clicking the
+Dock icon reopens it. With Stage Manager enabled, macOS scales background app
+windows into thumbnails; AppKit/AX still report the real 1001×896 frame, so a
+small WindowServer capture of a background window is not a sizing defect.
 
 ## Helper
 

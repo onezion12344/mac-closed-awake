@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var terminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        // A normal app: Dock icon, menu bar, and a window on launch. The
+        // status item remains as a shortcut, but it is no longer the only
+        // way in.
+        NSApp.setActivationPolicy(.regular)
         state.openDashboardAction = { [weak self] in
             self?.popover?.performClose(nil)
             self?.showDashboard()
@@ -36,6 +39,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if ProcessInfo.processInfo.environment["MCA_SMOKE_DASHBOARD"] != nil {
             presentDashboard(activate: false, forcedSize: NSSize(width: 640, height: 600))
+        } else if ProcessInfo.processInfo.environment["MCA_INSTALL_HELPER"] == nil {
+            presentDashboard(activate: true, forcedSize: nil)
+        }
+    }
+
+    /// Clicking the Dock icon brings the dashboard back, the way a normal
+    /// app behaves after its window has been closed.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        presentDashboard(activate: true, forcedSize: nil)
+        return true
+    }
+
+    /// Activating the app is also the user asking to see current state. Do
+    /// not wait for the 3 s health poll or 10 s memory poll to catch up.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.state.refreshHelper()
+            await self.state.refreshPower()
+            await self.state.refreshMemory()
         }
     }
 

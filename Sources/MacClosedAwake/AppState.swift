@@ -141,7 +141,7 @@ final class AppState: ObservableObject {
         RunLoop.main.add(rules, forMode: .common)
         rulesTimer = rules
 
-        let health = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+        let health = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.refreshHelper()
                 await self?.refreshPower()
@@ -390,6 +390,7 @@ final class AppState: ObservableObject {
         }
         refreshConfig()
         await rulesTick()
+        await refreshMemory()
     }
 
     func removeRule(bundleId: String, pids: [pid_t]? = nil) async {
@@ -401,6 +402,7 @@ final class AppState: ObservableObject {
         }
         refreshConfig()
         await rulesTick()
+        await refreshMemory()
     }
 
     // MARK: - Sleep blockers
@@ -564,7 +566,7 @@ final class AppState: ObservableObject {
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "2.0.0"
+            ?? "2.1.1"
     }
 
     // MARK: - Nuclear

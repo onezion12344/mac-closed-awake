@@ -20,6 +20,10 @@ chmod 755 "$CONTENTS/MacOS/MacClosedAwake" "$CONTENTS/Helpers/mca-helper"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
 
+if [ -f "$ROOT/icon.icns" ]; then
+    cp "$ROOT/icon.icns" "$CONTENTS/Resources/icon.icns"
+fi
+
 # Sign innermost first. `--deep` is deliberately avoided: it signs whatever it
 # finds, including stray files, instead of only our two binaries.
 codesign --force -s - "$CONTENTS/Helpers/mca-helper"

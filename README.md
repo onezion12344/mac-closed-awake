@@ -31,7 +31,7 @@ Not anymore.
 - 🔄 **Auto-restore** — sleep re-enabled automatically when timer ends
 - ❄️ **Memory & frozen apps** — every app's real memory footprint (the number Activity Monitor shows), sorted. Hit **Pause** to freeze a runaway app with `SIGSTOP`: CPU drops to 0 instantly, resume mid-operation with no data loss. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.
 - ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto (Eco while not frontmost).
-- 🪄 **Menu bar app** — lives in tray, stays out of your way
+- 🪟 **Normal app + menu bar shortcut** — Dock icon and dashboard on launch; the tray icon opens a quick popover
 - 🔐 **No password prompts** — install helper once, done forever
 
 ## Perfect for
