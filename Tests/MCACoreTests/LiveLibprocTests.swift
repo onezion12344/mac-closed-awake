@@ -28,4 +28,20 @@ struct LiveLibprocTests {
         #expect(pids.contains(getpid()))
         #expect(pids.count > 1)
     }
+
+    /// A single child is the case that exposed the old `proc_listchildpids`
+    /// misread: one child used to look like zero, so an app with fewer than
+    /// four helpers was never controlled at all.
+    @Test("Live process tree finds a child process")
+    func childIsFound() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["20"]
+        try child.run()
+        defer { if child.isRunning { child.terminate() } }
+
+        let tree = LibprocProcessTree().descendants(of: getpid())
+        #expect(tree.contains(getpid()))
+        #expect(tree.contains(child.processIdentifier))
+    }
 }

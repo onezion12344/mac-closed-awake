@@ -205,6 +205,16 @@ public enum ProcessFilter {
 /// Display names are not identity: "Docker Desktop" can ship as `Docker`, and
 /// iTerm2's bundle is `iTerm`. Rules and the front app are keyed by bundle id,
 /// so anything that compares app identity must use this, not `localizedName`.
+public struct BundleMetadata: Equatable, Sendable {
+    public let identifier: String?
+    public let executable: String?
+
+    public init(identifier: String?, executable: String?) {
+        self.identifier = identifier
+        self.executable = executable
+    }
+}
+
 public enum BundleIdentity {
     public static func bundlePath(forProcessPath path: String) -> String? {
         let components = path.split(separator: "/")
@@ -214,18 +224,26 @@ public enum BundleIdentity {
         return "/" + components[...index].joined(separator: "/")
     }
 
-    public static func bundleId(bundlePath: String) -> String? {
+    public static func metadata(bundlePath: String) -> BundleMetadata {
         let plist = URL(fileURLWithPath: bundlePath)
             .appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plist),
               let object = try? PropertyListSerialization.propertyList(
                   from: data,
                   format: nil
-              ) as? [String: Any],
-              let identifier = object["CFBundleIdentifier"] as? String,
-              !identifier.isEmpty
-        else { return nil }
-        return identifier
+              ) as? [String: Any]
+        else { return BundleMetadata(identifier: nil, executable: nil) }
+        let identifier = (object["CFBundleIdentifier"] as? String).flatMap {
+            $0.isEmpty ? nil : $0
+        }
+        let executable = (object["CFBundleExecutable"] as? String).flatMap {
+            $0.isEmpty ? nil : $0
+        }
+        return BundleMetadata(identifier: identifier, executable: executable)
+    }
+
+    public static func bundleId(bundlePath: String) -> String? {
+        metadata(bundlePath: bundlePath).identifier
     }
 
     public static func bundleId(forProcessPath path: String) -> String? {

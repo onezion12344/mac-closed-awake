@@ -90,6 +90,16 @@ private struct FakeTree: ProcessTreeReading {
     func descendants(of root: pid_t) -> Set<pid_t> { map[root] ?? [root] }
 }
 
+/// A tree whose members change between ticks, the way a live app spawns
+/// helpers after its rule is already running.
+private final class MutableTree: ProcessTreeReading, @unchecked Sendable {
+    var map: [pid_t: Set<pid_t>]
+
+    init(_ map: [pid_t: Set<pid_t>]) { self.map = map }
+
+    func descendants(of root: pid_t) -> Set<pid_t> { map[root] ?? [root] }
+}
+
 private final class MutableClock: @unchecked Sendable {
     var now: Date
     init(_ now: Date) { self.now = now }
@@ -252,6 +262,31 @@ struct RulesRuntimeTests {
         #expect(store.lastApplied[100] == .eco)
         #expect(store.lastApplied[101] == .eco)
         #expect(store.controlled["com.foo"]?.pids == Set([100, 101]))
+    }
+
+    @Test("A helper spawned after the rule is running still gets the mode")
+    func newDescendantsAreCovered() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = RecordingRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let tree = MutableTree([100: [100, 101]])
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: dir.appendingPathComponent("core-applied.json"),
+            runner: runner,
+            tree: tree,
+            apps: FakeApps(apps: [app])
+        )
+        _ = await store.set(bundleId: "com.foo", mode: .eco, isPro: false, pids: [])
+        await store.tick(frontBundleId: nil, isPro: false)
+        #expect(store.lastApplied[101] == .eco)
+
+        tree.map[100] = [100, 101, 102]
+        await store.tick(frontBundleId: nil, isPro: false)
+        #expect(store.lastApplied[102] == .eco)
+        #expect(runner.modes(for: 102) == [.eco])
+        #expect(store.controlled["com.foo"]?.pids == Set([100, 101, 102]))
     }
 
     @Test("Removing a rule promotes its pids on the next tick")
@@ -483,7 +518,7 @@ struct SamplerTests {
         #expect(abs(second.apps[0].cpu - 100) < 0.5)
     }
 
-    @Test("Helpers merge into the outermost app and kernel state is aggregated")
+    @Test("Helpers merge into the outermost app; the badge follows the main process")
     func groupingAndState() async {
         let start = Date(timeIntervalSince1970: 1_000_000)
         let listing = FakeProcessListing(
@@ -524,18 +559,100 @@ struct SamplerTests {
             frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
             clock: { start },
             signaler: { _, _ in 0 },
+            bundleMetadata: { _ in BundleMetadata(identifier: "com.foo", executable: "Foo") },
             thawOnInit: false
         )
         let snapshot = await sampler.snapshot()
         #expect(snapshot.apps.count == 1)
         let foo = snapshot.apps[0]
         #expect(foo.name == "Foo")
+        #expect(foo.bundleId == "com.foo")
         #expect(foo.memMB == 150)
         #expect(foo.processCount == 2)
         #expect(foo.partial)
         #expect(!foo.frozen)
-        #expect(foo.core == "partial")
+        // The helper is frozen in background QoS by the app itself; the app's
+        // own process is at the OS default, so the rule is full.
+        #expect(foo.core == "full")
         #expect(snapshot.system.totalRAMMB == 16_384)
+    }
+
+    @Test("An eco main process reads eco even when a helper stayed full")
+    func ecoMainProcess() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Applications/Foo.app/Contents/MacOS/Foo",
+                    footprintMB: 100,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 4,
+                    started: start
+                ),
+                101: record(
+                    pid: 101,
+                    path: "/Applications/Foo.app/Contents/MacOS/Foo Helper",
+                    footprintMB: 10,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 31,
+                    started: start
+                ),
+            ],
+            parents: [100: 1, 101: 100]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            bundleMetadata: { _ in BundleMetadata(identifier: "com.foo", executable: "Foo") },
+            thawOnInit: false
+        )
+        let snapshot = await sampler.snapshot()
+        #expect(snapshot.apps.first?.core == "eco")
+    }
+
+    @Test("Binary rows keep the aggregate eco/partial rule")
+    func binaryRowsAggregate() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                300: record(
+                    pid: 300,
+                    path: "/opt/homebrew/bin/node",
+                    footprintMB: 10,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 4,
+                    started: start
+                ),
+                301: record(
+                    pid: 301,
+                    path: "/opt/homebrew/Cellar/node/1/bin/node",
+                    footprintMB: 10,
+                    cpuSeconds: 0,
+                    status: 2,
+                    priority: 31,
+                    started: start
+                ),
+            ],
+            parents: [300: 1, 301: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+        let snapshot = await sampler.snapshot()
+        #expect(snapshot.apps.first?.name == "node")
+        #expect(snapshot.apps.first?.core == "partial")
     }
 
     @Test("Freezing our own process tree is refused")

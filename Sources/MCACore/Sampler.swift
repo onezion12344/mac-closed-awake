@@ -14,7 +14,9 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
     public let pids: [pid_t]
     public let frozen: Bool
     public let partial: Bool
-    /// Kernel truth: "eco", "partial", "full" or "unknown".
+    /// Kernel truth for the app's own executable: "eco", "partial", "full" or
+    /// "unknown". Apps follow their main process; binary rows (no bundle) keep
+    /// the aggregate eco/partial/full rule.
     public let core: String
 
     public var id: String { name }
@@ -102,6 +104,10 @@ public actor Sampler {
         var stopped: Int = 0
         var knownPriority: Int = 0
         var eco: Int = 0
+        /// Kernel priority of the bundle's own executable, when seen. This is
+        /// the process a rule is really about; helper processes can put
+        /// themselves into background QoS and no taskpolicy call lifts them.
+        var mainPriority: Int32?
     }
 
     private let listing: ProcessListing
@@ -109,12 +115,13 @@ public actor Sampler {
     private let clock: @Sendable () -> Date
     private let frozenURL: URL
     private let signaler: @Sendable ([pid_t], Int32) -> Int
+    private let bundleMetadata: @Sendable (String) -> BundleMetadata
     private var previous: (date: Date, cpuByPid: [pid_t: UInt64])?
     private var frozen: [String: FrozenEntry]
     private var lastError: String?
-    /// Bundle path -> identifier ("" means "resolved, none"). Process paths are
-    /// stable for the life of a launch, so one plist read per app is enough.
-    private var bundleIdCache: [String: String] = [:]
+    /// Bundle path -> metadata. Process paths are stable for the life of a
+    /// launch, so one plist read per app is enough.
+    private var bundleMetadataCache: [String: BundleMetadata] = [:]
 
     public init(
         listing: ProcessListing = LibprocProcessListing(),
@@ -122,6 +129,7 @@ public actor Sampler {
         frozenURL: URL = Sampler.defaultFrozenURL,
         clock: @escaping @Sendable () -> Date = { Date() },
         signaler: @escaping @Sendable ([pid_t], Int32) -> Int = { Sampler.signal($0, $1) },
+        bundleMetadata: @escaping @Sendable (String) -> BundleMetadata = { BundleIdentity.metadata(bundlePath: $0) },
         thawOnInit: Bool = true
     ) {
         self.listing = listing
@@ -129,6 +137,7 @@ public actor Sampler {
         self.frozenURL = frozenURL
         self.clock = clock
         self.signaler = signaler
+        self.bundleMetadata = bundleMetadata
         let loaded = Self.loadFrozen(from: frozenURL)
         self.frozen = loaded
         if thawOnInit, !loaded.isEmpty {
@@ -161,8 +170,14 @@ public actor Sampler {
 
             var group = groups[label.name]
                 ?? Accumulator(name: label.name, bundleId: nil, kind: label.kind.rawValue)
-            if group.bundleId == nil, label.kind == .app {
-                group.bundleId = resolvedBundleId(forProcessPath: record.path)
+            if label.kind == .app,
+               let bundlePath = BundleIdentity.bundlePath(forProcessPath: record.path) {
+                let metadata = resolvedMetadata(bundlePath: bundlePath)
+                if group.bundleId == nil { group.bundleId = metadata.identifier }
+                if let executable = metadata.executable,
+                   record.path == bundlePath + "/Contents/MacOS/" + executable {
+                    group.mainPriority = record.priority
+                }
             }
             group.pids.append(pid)
             group.memBytes += record.footprintBytes
@@ -182,12 +197,7 @@ public actor Sampler {
 
         let apps = groups.values.map { group -> SampledApp in
             let memMB = Int((Double(group.memBytes) / 1_048_576).rounded())
-            let core: String
-            if group.eco > 0 {
-                core = group.eco == group.total ? "eco" : "partial"
-            } else {
-                core = group.knownPriority > 0 ? "full" : "unknown"
-            }
+            let core = Self.coreBadge(for: group)
             return SampledApp(
                 name: group.name,
                 bundleId: group.bundleId,
@@ -212,16 +222,27 @@ public actor Sampler {
         )
     }
 
-    private func resolvedBundleId(forProcessPath path: String) -> String? {
-        guard let bundlePath = BundleIdentity.bundlePath(forProcessPath: path) else {
-            return nil
+    /// The badge answers "is this app demoted?", so it follows the bundle's
+    /// own executable. Helper processes are not a verdict on the rule: hidden
+    /// Chromium/CEF renderers put themselves into background QoS and no
+    /// taskpolicy call lifts them, which used to pin whole apps at "partial"
+    /// no matter what mode the user chose. Binary rows have no owner process,
+    /// so they keep the aggregate rule.
+    private static func coreBadge(for group: Accumulator) -> String {
+        if let main = group.mainPriority, main >= 0 {
+            return main <= 5 ? "eco" : "full"
         }
-        if let cached = bundleIdCache[bundlePath] {
-            return cached.isEmpty ? nil : cached
+        if group.eco > 0 {
+            return group.eco == group.total ? "eco" : "partial"
         }
-        let identifier = BundleIdentity.bundleId(bundlePath: bundlePath) ?? ""
-        bundleIdCache[bundlePath] = identifier
-        return identifier.isEmpty ? nil : identifier
+        return group.knownPriority > 0 ? "full" : "unknown"
+    }
+
+    private func resolvedMetadata(bundlePath: String) -> BundleMetadata {
+        if let cached = bundleMetadataCache[bundlePath] { return cached }
+        let metadata = bundleMetadata(bundlePath)
+        bundleMetadataCache[bundlePath] = metadata
+        return metadata
     }
 
     // MARK: - Freeze / thaw

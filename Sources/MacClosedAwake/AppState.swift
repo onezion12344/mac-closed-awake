@@ -566,7 +566,7 @@ final class AppState: ObservableObject {
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "2.1.1"
+            ?? "2.1.2"
     }
 
     // MARK: - Nuclear

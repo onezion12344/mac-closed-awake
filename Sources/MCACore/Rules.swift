@@ -172,10 +172,20 @@ public struct LibprocProcessTree: ProcessTreeReading {
     public init() {}
 
     public func descendants(of root: pid_t) -> Set<pid_t> {
+        // `proc_listchildpids` is not usable here. On current macOS it returns
+        // the number of pids written, not a byte count, so the old
+        // `bytes / MemoryLayout<pid_t>.size` arithmetic silently dropped three
+        // of every four children — and a process with one to three children
+        // looked childless. Build the parent links from the full process table
+        // instead; one pass costs well under a millisecond.
+        var childrenByParent: [pid_t: [pid_t]] = [:]
+        for (pid, parent) in Self.parentMap() {
+            childrenByParent[parent, default: []].append(pid)
+        }
         var result: Set<pid_t> = [root]
         var stack: [pid_t] = [root]
         while let pid = stack.popLast() {
-            for child in Self.children(of: pid) where !result.contains(child) {
+            for child in childrenByParent[pid] ?? [] where !result.contains(child) {
                 result.insert(child)
                 stack.append(child)
             }
@@ -183,11 +193,24 @@ public struct LibprocProcessTree: ProcessTreeReading {
         return result
     }
 
-    static func children(of pid: pid_t) -> [pid_t] {
-        var buffer = [pid_t](repeating: 0, count: 1024)
-        let bytes = proc_listchildpids(pid, &buffer, Int32(buffer.count * MemoryLayout<pid_t>.size))
-        guard bytes > 0 else { return [] }
-        return buffer.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 1 }
+    static func parentMap() -> [pid_t: pid_t] {
+        var buffer = [pid_t](repeating: 0, count: 8192)
+        let bytes = proc_listpids(
+            UInt32(PROC_ALL_PIDS),
+            0,
+            &buffer,
+            Int32(buffer.count * MemoryLayout<pid_t>.size)
+        )
+        guard bytes > 0 else { return [:] }
+        let count = Int(bytes) / MemoryLayout<pid_t>.size
+        var map: [pid_t: pid_t] = [:]
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        for pid in buffer.prefix(count) where pid > 1 {
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { continue }
+            map[pid] = pid_t(info.pbi_ppid)
+        }
+        return map
     }
 }
 
@@ -419,14 +442,11 @@ public final class RulesStore {
 
         var nextControlled: [String: Controlled] = [:]
         for (bundleId, target) in targets {
-            let pids: Set<pid_t>
-            if let previous = controlled[bundleId],
-               previous.root == target.app.pid,
-               previous.mode == target.mode {
-                pids = previous.pids
-            } else {
-                pids = tree.descendants(of: target.app.pid)
-            }
+            // Re-walk every tick. Apps spawn helpers (renderers, mini-program
+            // hosts, language servers) long after the rule was set, and a
+            // cached pid set left those processes on the default QoS forever.
+            // A full parent map of ~750 processes costs under a millisecond.
+            let pids = tree.descendants(of: target.app.pid)
             nextControlled[bundleId] = Controlled(pids: pids, root: target.app.pid, mode: target.mode)
             for pid in pids where lastApplied[pid] != target.mode {
                 if await runner.apply(target.mode, to: pid) {

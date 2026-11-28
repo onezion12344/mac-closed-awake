@@ -123,7 +123,7 @@ struct CoreTab: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle")
                     .foregroundStyle(Theme.muted)
-                Text("Eco sets taskpolicy background QoS, which biases the app to efficiency cores. Full restores the OS default. macOS has no API to force performance cores — Full means “not demoted”, not “pinned to P-cores”. Green badges are the kernel's live priority, not our rule book.")
+                Text("Eco applies taskpolicy background QoS to the app and its helpers, biasing them to efficiency cores. Full restores the OS default. macOS has no API to force performance cores — Full means “not demoted”, not “pinned to P-cores”. The badge is the kernel priority of the app's own process; hidden helpers that put themselves to sleep stay low on their own.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

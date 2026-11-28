@@ -99,11 +99,22 @@ macOS has no cpuset/taskset. The only lever is QoS via `/usr/sbin/taskpolicy`:
 
 You cannot force P-cores: `taskpolicy -c` only accepts
 `utility|background|maintenance`. No root is needed for same-uid processes.
-Background QoS is inherited by children; the ppid tree is walked once per
-bundle. Rules persist in `core-rules.json`, are keyed by `CFBundleIdentifier`
-(never a display name), and are re-applied by a 2 s watcher. Demoted pids are
-recorded in `core-applied.json` and promoted synchronously at init, so a
-force-killed run cannot strand an app in background QoS.
+Background QoS is inherited by children. The process tree is built from a
+full parent map (`proc_listpids` + `PROC_PIDTBSDINFO`), not
+`proc_listchildpids`: on current macOS that call returns a pid count rather
+than a byte count, and the old byte arithmetic silently dropped three of
+every four children. The tree is re-walked on every 2 s tick so helpers an
+app spawns after the rule is set still get the mode. Rules persist in
+`core-rules.json`, are keyed by `CFBundleIdentifier` (never a display name).
+Demoted pids are recorded in `core-applied.json` and promoted synchronously
+at init, so a force-killed run cannot strand an app in background QoS.
+
+The live core badge follows the bundle's own executable. Helper processes
+are not a verdict on the rule: hidden Chromium/CEF renderers (WeChat's
+mini-program hosts, Electron renderers) put themselves into background QoS
+and no `taskpolicy -b/-B/-t` call lifts them, so an aggregate badge pinned
+every such app at `partial` forever. Binary rows with no bundle keep the
+aggregate eco/partial/full rule.
 
 **Focus** comes from `NSWorkspace.shared.frontmostApplication?.bundleIdentifier`
 for the app, and `lsappinfo` for the watcher. The `(in front)` marker inside
