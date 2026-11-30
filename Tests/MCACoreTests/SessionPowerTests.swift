@@ -583,6 +583,18 @@ struct HelperClientParsingTests {
         #expect(throws: HelperError.self) { try HelperClient.parseFlag("OK") }
     }
 
+    @Test("ERR replies surface the helper's own detail")
+    func parsesCommandErrors() {
+        do {
+            _ = try HelperClient.parseResponse("ERR: Command timed out after 4 s.")
+            Issue.record("An ERR reply was accepted as success")
+        } catch let error as HelperError {
+            #expect(error == .command("Command timed out after 4 s."))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
     @Test("a missing socket is reported as the helper not running")
     func missingSocket() async {
         let client = HelperClient(

@@ -1,8 +1,10 @@
 import Darwin
 import Foundation
+import MCACore
 
 private var socketPath = "/tmp/com.mca.helper.sock"
 private let version = "3.0.0"
+private let powerCommandTimeout: TimeInterval = 4
 
 private var serverFD: Int32 = -1
 private var signalSources: [DispatchSourceSignal] = []
@@ -16,28 +18,18 @@ private func log(_ message: String) {
     FileHandle.standardError.write(Data("[mca-helper] \(message)\n".utf8))
 }
 
-private func pmset(_ arguments: [String]) throws -> String {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-    process.arguments = ["-n", "/usr/bin/pmset"] + arguments
-    let output = Pipe()
-    let errors = Pipe()
-    process.standardOutput = output
-    process.standardError = errors
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    let errorData = errors.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-        let detail = String(decoding: errorData, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        throw NSError(
-            domain: "mca-helper",
-            code: Int(process.terminationStatus),
-            userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "pmset failed" : detail]
-        )
-    }
-    return String(decoding: data, as: UTF8.self)
+/// Reads pass through directly; mutations use the passwordless sudo grant.
+/// A bounded run matters: under Low Power Mode `pmset` can stall past the
+/// client's 5 s deadline, and an unbounded wait would turn one slow query
+/// into a dead daemon.
+private func pmset(_ arguments: [String], privileged: Bool = true) throws -> String {
+    let executable = privileged ? "/usr/bin/sudo" : "/usr/bin/pmset"
+    let commandArguments = privileged ? ["-n", "/usr/bin/pmset"] + arguments : arguments
+    return try BoundedProcess.run(
+        executable: executable,
+        arguments: commandArguments,
+        timeout: powerCommandTimeout
+    ).stdout
 }
 
 private func value(in output: String, for key: String) -> String? {
@@ -58,7 +50,7 @@ private func handle(_ command: String) -> String {
         return run("OK") { try pmset(["-a", "disablesleep", "1"]) }
     case "STATUS":
         do {
-            let output = try pmset(["-g"])
+            let output = try pmset(["-g"], privileged: false)
             return value(in: output, for: "SleepDisabled") ?? "ERR: SleepDisabled missing"
         } catch {
             return "ERR: \(error.localizedDescription)"
@@ -69,7 +61,7 @@ private func handle(_ command: String) -> String {
         return run("OK") { try pmset(["-a", "lowpowermode", "0"]) }
     case "LOWPOWER_STATUS":
         do {
-            let output = try pmset(["-g"])
+            let output = try pmset(["-g"], privileged: false)
             return value(in: output, for: "lowpowermode") ?? "ERR: lowpowermode missing"
         } catch {
             return "ERR: \(error.localizedDescription)"
@@ -130,7 +122,7 @@ private func acceptLoop() {
         // One client that connects and never writes must not block every
         // other command for the 30 s receive timeout. 1.12's Node server was
         // concurrent per connection; match it.
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
             serve(client)
         }
     }
@@ -174,6 +166,10 @@ private func installSignalHandlers() {
 }
 
 private func runHelper() -> Never {
+    // A client that times out closes its socket. The daemon must treat the
+    // resulting EPIPE as a disconnected caller, not as a reason to die.
+    signal(SIGPIPE, SIG_IGN)
+
     let arguments = CommandLine.arguments
     if arguments.contains("--version") {
         print("mca-helper \(version)")

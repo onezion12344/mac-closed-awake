@@ -26,7 +26,7 @@ Not anymore.
 - ♾️ **Forever mode** — stays on until you manually stop
 - 🔋 **Battery protection (≤2%)** — auto-restores sleep before the battery dies, so shutdown is clean (no errors)
 - 😴 **Force sleep at ≤2%** — sleeps instantly at critical battery; next boot needs no "charge to 1%" dance — plug in (even 5V1A) and power on
-- 🪟 **Resizable window** — drag it to any size; contents scroll instead of getting clipped
+- 🪟 **Resizable window** — drag it to any size, or use **Ctrl + −** / **Ctrl + =** to step it down or up; contents scroll instead of getting clipped
 - ☢️ **NUCLEAR (Shut Down / Restart)** — macOS doesn't auto-kill hung apps on reboot like Windows does. Nuclear gracefully quits every app, force-quits stragglers, then shuts down or reboots. 🎉 **Easter egg hidden next to it** — enable the "Countdown show" toggle and confirm: fullscreen 5→0 alarm + ticks before the machine goes dark.
 - 🔄 **Auto-restore** — sleep re-enabled automatically when timer ends
 - ❄️ **Memory & frozen apps** — every app's real memory footprint (the number Activity Monitor shows), sorted. Hit **Pause** to freeze a runaway app with `SIGSTOP`: CPU drops to 0 instantly, resume mid-operation with no data loss. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.

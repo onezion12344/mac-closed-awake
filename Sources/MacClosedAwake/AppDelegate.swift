@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var dashboard: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
     private var saveWorkItem: DispatchWorkItem?
+    private var zoomMonitor: Any?
     private var terminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         state.start()
         installStatusItem()
+        installZoomShortcut()
         observeSession()
         // Headless helper installation, used by the release verification so
         // the tested HelperInstaller path runs unchanged. Not a user feature.
@@ -223,6 +225,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: - Dashboard zoom
+
+    /// Ctrl + − / Ctrl + = resize the dashboard in ten-percent steps. The
+    /// window is resizable by dragging its edge already; this adds the
+    /// keyboard path people expect from zoomable apps.
+    private func installZoomShortcut() {
+        zoomMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  let window = self.dashboard,
+                  window.isVisible,
+                  window.isKeyWindow else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard let command = DashboardZoom.command(
+                keyCode: event.keyCode,
+                control: flags.contains(.control),
+                option: flags.contains(.option)
+            ) else { return event }
+            switch command {
+            case .shrink:
+                self.zoomDashboard(by: DashboardZoom.out)
+            case .grow:
+                self.zoomDashboard(by: DashboardZoom.in)
+            }
+            return nil
+        }
+    }
+
+    private func zoomDashboard(by factor: Double) {
+        guard let window = dashboard else { return }
+        let visible = window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let current = window.contentRect(forFrameRect: window.frame).size
+        let screenContent = window.contentRect(
+            forFrameRect: NSRect(origin: .zero, size: visible.size)
+        ).size
+        let minimum = ViewportSize(
+            width: Double(window.contentMinSize.width),
+            height: Double(window.contentMinSize.height)
+        )
+        let maximum = ViewportSize(
+            width: max(minimum.width, Double(screenContent.width) - 40),
+            height: max(minimum.height, Double(screenContent.height) - 40)
+        )
+        let target = DashboardZoom.scaled(
+            ViewportSize(width: Double(current.width), height: Double(current.height)),
+            by: factor,
+            minimum: minimum,
+            maximum: maximum
+        )
+        let oldFrame = window.frame
+        let center = NSPoint(x: oldFrame.midX, y: oldFrame.midY)
+        window.setContentSize(NSSize(width: target.width, height: target.height))
+
+        var frame = window.frame
+        frame.origin = NSPoint(
+            x: center.x - frame.width / 2,
+            y: center.y - frame.height / 2
+        )
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        window.setFrame(frame, display: true)
     }
 
     // MARK: - Dashboard

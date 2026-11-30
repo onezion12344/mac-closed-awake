@@ -41,7 +41,8 @@ Three interfaces, one backend:
 
 The app is a regular foreground app (`LSUIElement = false`): launching it
 opens the dashboard, closing the window keeps it running, and clicking the
-Dock icon reopens it. With Stage Manager enabled, macOS scales background app
+Dock icon reopens it. The dashboard is draggable/edge-resizable and also takes
+**Ctrl + −** / **Ctrl + =** for ten-percent keyboard resizing. With Stage Manager enabled, macOS scales background app
 windows into thumbnails; AppKit/AX still report the real 1001×896 frame, so a
 small WindowServer capture of a background window is not a sizing defect.
 
@@ -53,6 +54,15 @@ Protocol unchanged from 1.12:
 - commands `ENABLE`, `DISABLE`, `STATUS`, `LOWPOWER_ON`, `LOWPOWER_OFF`,
   `LOWPOWER_STATUS`, `SLEEPNOW`
 - replies `OK`, `0|1`, `ERR`, `ERR: <message>`; 5 s client timeout
+- every `pmset` call is capped at 4 s and its process tree is killed on expiry,
+  so a stalled power daemon becomes an `ERR` instead of a dead connection
+- status reads run unprivileged; only mutations use the sudoers grant
+- the daemon ignores `SIGPIPE`; a timed-out client closing its socket must not
+  take the helper down with it
+- the LaunchAgent uses `ProcessType Standard`, not `Background`, so power
+  commands are not throttled to background QoS in Low Power Mode
+- `AppState.refreshHelper` is single-flight; overlapping 3 s polls cannot queue
+  behind one stalled status call
 
 Native 2.0 ships a compiled Swift helper at `~/.mca/mca-helper` under
 LaunchAgent `com.mca.helper.v3` (v2 = `com.mca.helper.v2` + `~/.mca/helper.js`,

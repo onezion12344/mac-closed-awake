@@ -18,7 +18,10 @@ let package = Package(
             name: "MacClosedAwake",
             dependencies: ["MCACore"]
         ),
-        .executableTarget(name: "mca-helper"),
+        .executableTarget(
+            name: "mca-helper",
+            dependencies: ["MCACore"]
+        ),
         .testTarget(
             name: "MCACoreTests",
             dependencies: ["MCACore"]

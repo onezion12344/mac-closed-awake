@@ -104,7 +104,7 @@ struct HelperInstallerTests {
         #expect(plist.contains("<key>RunAtLoad</key>"))
         #expect(plist.contains("<key>KeepAlive</key>"))
         #expect(plist.contains("<key>ThrottleInterval</key>"))
-        #expect(plist.contains("<string>Background</string>"))
+        #expect(plist.contains("<string>Standard</string>"))
     }
 
     @Test("Sudoers rules grant exactly the helper's binaries")

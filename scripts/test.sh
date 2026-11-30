@@ -18,6 +18,11 @@ BUILD_TRIPLE="${SWPM_BUILD_TRIPLE:-$(uname -m)-apple-macosx}"
 DEBUG_DIR=".build/$BUILD_TRIPLE/debug"
 TESTING_COPY="$DEBUG_DIR/Testing.framework"
 
+# The live helper tests launch a private daemon on a throwaway socket. Build it
+# explicitly because the core test target does not depend on the executable.
+swift build --configuration debug --product mca-helper
+export MCA_HELPER_TEST_BINARY="$(swift build --configuration debug --product mca-helper --show-bin-path)/mca-helper"
+
 if [[ -d "$CLT_FRAMEWORKS/Testing.framework" ]]; then
     mkdir -p "$DEBUG_DIR"
     rm -rf "$TESTING_COPY"

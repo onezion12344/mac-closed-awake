@@ -58,6 +58,7 @@ final class AppState: ObservableObject {
     private var rulesTimer: Timer?
     private var healthTimer: Timer?
     private var memoryTimer: Timer?
+    private var refreshingHelper = false
 
     init() {
         let notifier = SystemNotifier()
@@ -515,6 +516,12 @@ final class AppState: ObservableObject {
     // MARK: - Helper health
 
     func refreshHelper() async {
+        // The 3 s health timer must not stack slow socket calls. Two status
+        // queries can take up to 4 s each; overlapping polls would leave a
+        // queue of clients waiting on the same stalled power daemon.
+        guard !refreshingHelper else { return }
+        refreshingHelper = true
+        defer { refreshingHelper = false }
         do {
             let disabled = try await helper.sleepDisabled()
             let lowPower = try await helper.lowPowerMode()
@@ -566,7 +573,7 @@ final class AppState: ObservableObject {
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "2.1.2"
+            ?? "2.1.3"
     }
 
     // MARK: - Nuclear

@@ -223,7 +223,7 @@ public struct HelperInstaller: Sendable {
             <key>ThrottleInterval</key>
             <integer>1</integer>
             <key>ProcessType</key>
-            <string>Background</string>
+            <string>Standard</string>
             <key>StandardOutPath</key>
             <string>/tmp/mca-helper.log</string>
             <key>StandardErrorPath</key>

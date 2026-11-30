@@ -8,6 +8,7 @@ public enum HelperError: LocalizedError, Equatable {
     case notRunning
     case timeout
     case invalidResponse(String)
+    case command(String)
     case socket(String)
 
     public var errorDescription: String? {
@@ -18,6 +19,8 @@ public enum HelperError: LocalizedError, Equatable {
             return "MacClosedAwake helper timed out."
         case .invalidResponse(let reply):
             return "Unexpected helper response: \(reply)"
+        case .command(let detail):
+            return detail
         case .socket(let detail):
             return "Helper socket error: \(detail)"
         }
@@ -126,8 +129,18 @@ public struct HelperClient: HelperSending, Sendable {
         guard let reply = String(data: data, encoding: .utf8) else {
             throw HelperError.invalidResponse("<non-UTF-8>")
         }
+        return try parseResponse(reply)
+    }
+
+    static func parseResponse(_ reply: String) throws -> String {
         let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("ERR") { throw HelperError.invalidResponse(trimmed) }
-        return trimmed
+        guard trimmed.hasPrefix("ERR") else { return trimmed }
+        let detail = trimmed.dropFirst(3).trimmingCharacters(
+            in: CharacterSet(charactersIn: ": ")
+                .union(.whitespacesAndNewlines)
+        )
+        throw HelperError.command(
+            detail.isEmpty ? "MacClosedAwake helper rejected the command." : detail
+        )
     }
 }
