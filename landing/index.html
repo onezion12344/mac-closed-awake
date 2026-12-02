@@ -967,6 +967,12 @@ footer a:hover { text-decoration: underline; }
 
     <div class="feature-grid">
       <div class="feature-card reveal">
+        <div class="feature-icon icon-gold">🛡️</div>
+        <div class="feature-kicker" data-i18n="features.focus">Focus</div>
+        <h3 data-i18n="features.focusTitle">Focus Shield</h3>
+        <p data-i18n="features.focusBody">Block or vault distracting apps during a session. Reopening one asks a math, wait, or typing challenge — no password, no Accessibility permission. Vaulted bundles are restorable, never deleted.</p>
+      </div>
+      <div class="feature-card reveal">
         <div class="feature-icon icon-gold">⚡</div>
         <div class="feature-kicker" data-i18n="features.core">Core</div>
         <h3 data-i18n="features.lidCloseTitle">Lid-Close Safe</h3>
@@ -1022,6 +1028,42 @@ footer a:hover { text-decoration: underline; }
         <h3 data-i18n="features.nuclearTitle">NUCLEAR Shut Down / Restart</h3>
         <p data-i18n="features.nuclearBody">macOS won't auto-kill hung apps on reboot like Windows. Nuclear quits every app, force-quits stragglers, then shuts down or reboots. There's a hidden countdown show next to it. 🎉</p>
       </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon icon-teal">❄️</div>
+        <div class="feature-kicker" data-i18n="features.memory">Memory</div>
+        <h3 data-i18n="features.memoryTitle">Freeze a Runaway App</h3>
+        <p data-i18n="features.memoryBody">Every app's real memory footprint, sorted. Hit Pause to freeze it with SIGSTOP — CPU drops to zero instantly, and it resumes mid-operation with no data loss.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon icon-orange">⚙️</div>
+        <div class="feature-kicker" data-i18n="features.scheduler">Scheduler</div>
+        <h3 data-i18n="features.coreControlTitle">Core Control</h3>
+        <p data-i18n="features.coreControlBody">Steer each app toward the efficiency cores. Background builds stay cooler while the app you're using keeps the P-cores — Eco is a scheduler bias, not a hard pin.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon icon-teal">🧹</div>
+        <div class="feature-kicker" data-i18n="features.disk">Storage</div>
+        <h3 data-i18n="features.diskTitle">Disk Cleanup</h3>
+        <p data-i18n="features.diskBody">Scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon icon-gold">🖥️</div>
+        <div class="feature-kicker" data-i18n="features.access">Access</div>
+        <h3 data-i18n="features.accessTitle">Always in Reach</h3>
+        <p data-i18n="features.accessBody">Dashboard on launch, a menu bar popover for quick presets, and a Dock icon to reopen. Closing the window keeps the app running.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ NEW UI ═══ -->
+<section id="dashboard">
+  <div class="container">
+    <div class="kicker kicker-gold reveal" data-i18n="ui.kicker">New in 2.2</div>
+    <h2 class="reveal reveal-delay-1" data-i18n="ui.title">The Focus tab</h2>
+    <p class="section-sub reveal reveal-delay-2" data-i18n="ui.sub">Pick an app, choose Block or Vault, start a session. One screen, no setup wizard.</p>
+    <div class="reveal reveal-delay-3" style="max-width:760px;margin:36px auto 0;border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 24px 80px rgba(0,0,0,.35);background:var(--surface);">
+      <img src="assets/focus-tab.png" alt="MacClosedAwake Focus tab" loading="lazy" style="display:block;width:100%;height:auto;">
     </div>
   </div>
 </section>
@@ -1389,6 +1431,24 @@ var I18N = {
     'features.nuclear': 'Power',
     'features.nuclearTitle': 'NUCLEAR Shut Down / Restart',
     'features.nuclearBody': "macOS won't auto-kill hung apps on reboot like Windows. Nuclear quits every app, force-quits stragglers, then shuts down or reboots. There's a hidden countdown show next to it. 🎉",
+    'features.focus': 'Focus',
+    'features.focusTitle': 'Focus Shield',
+    'features.focusBody': 'Block or vault distracting apps during a session. Reopening one asks a math, wait, or typing challenge — no password, no Accessibility permission. Vaulted bundles are restorable, never deleted.',
+    'features.memory': 'Memory',
+    'features.memoryTitle': 'Freeze a Runaway App',
+    'features.memoryBody': "Every app's real memory footprint, sorted. Hit Pause to freeze it with SIGSTOP — CPU drops to zero instantly, and it resumes mid-operation with no data loss.",
+    'features.scheduler': 'Scheduler',
+    'features.coreControlTitle': 'Core Control',
+    'features.coreControlBody': "Steer each app toward the efficiency cores. Background builds stay cooler while the app you're using keeps the P-cores — Eco is a scheduler bias, not a hard pin.",
+    'features.disk': 'Storage',
+    'features.diskTitle': 'Disk Cleanup',
+    'features.diskBody': 'Scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.',
+    'features.access': 'Access',
+    'features.accessTitle': 'Always in Reach',
+    'features.accessBody': 'Dashboard on launch, a menu bar popover for quick presets, and a Dock icon to reopen. Closing the window keeps the app running.',
+    'ui.kicker': 'New in 2.2',
+    'ui.title': 'The Focus tab',
+    'ui.sub': 'Pick an app, choose Block or Vault, start a session. One screen, no setup wizard.',
     'comparison.callout1': 'Claude Code keeps your Mac awake — but not when you close the lid.',
     'comparison.callout2': 'MacClosedAwake does.',
     'install.kicker': 'Install',
@@ -1531,6 +1591,24 @@ var I18N = {
     'features.nuclear': '电源',
     'features.nuclearTitle': '核弹 关机 / 重启',
     'features.nuclearBody': 'Mac 不像 Windows，关机/重启不会自动杀掉卡死的 App。核弹会正常退出每个应用，退不掉的就强杀，再关机或重启。旁边还藏着一个倒数彩蛋。🎉',
+    'features.focus': '专注',
+    'features.focusTitle': '专注护盾',
+    'features.focusBody': '专注会话期间屏蔽或封存让你分心的 App。再次打开时会要求完成算术、等待或打字挑战——不是密码，也不需要辅助功能权限。封存的 App 可随时恢复，绝不会被删除。',
+    'features.memory': '内存',
+    'features.memoryTitle': '冻结失控 App',
+    'features.memoryBody': '按真实内存占用排序。点「暂停」用 SIGSTOP 冻结它——CPU 立刻归零，恢复时从中断处继续，不丢数据。',
+    'features.scheduler': '调度',
+    'features.coreControlTitle': '核心调度',
+    'features.coreControlBody': '把每个 App 的调度偏向能效核。后台构建更凉快，你正在用的 App 继续使用 P 核——Eco 是调度偏好，不是硬性绑定。',
+    'features.disk': '存储',
+    'features.diskTitle': '磁盘清理',
+    'features.diskBody': '扫描已知 App 和开发工具的可重建缓存，显示真实大小，只删除属主工具能重新生成的内容——绝不动聊天记录或模型。',
+    'features.access': '入口',
+    'features.accessTitle': '随手可用',
+    'features.accessBody': '启动即打开面板，菜单栏弹出快速预设，点击 Dock 图标即可重新打开。关闭窗口后应用仍在运行。',
+    'ui.kicker': '2.2 新增',
+    'ui.title': '专注标签页',
+    'ui.sub': '选一个 App，选择屏蔽或封存，开始会话。一个屏幕，没有设置向导。',
     'comparison.callout1': 'Claude Code 让你的 Mac 保持唤醒 —— 但合盖时不行。',
     'comparison.callout2': 'MacClosedAwake 可以。',
     'install.kicker': '安装',

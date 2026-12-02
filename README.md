@@ -31,8 +31,26 @@ Not anymore.
 - 🔄 **Auto-restore** — sleep re-enabled automatically when timer ends
 - ❄️ **Memory & frozen apps** — every app's real memory footprint (the number Activity Monitor shows), sorted. Hit **Pause** to freeze a runaway app with `SIGSTOP`: CPU drops to 0 instantly, resume mid-operation with no data loss. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.
 - ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto (Eco while not frontmost).
+- 🛡️ **Focus Shield** — pick the apps that derail you and choose **Block** (hidden while a focus session runs) or **Vault** (bundle moved out of Launch Services, restorable later). Reopening one brings a math, wait, or typing challenge — not a password, and no Accessibility or Screen Recording permission. Vaulting is limited to user-installed apps; Apple/system apps are block-only, and bundles are never deleted.
+- 🧹 **Disk cleanup** — scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.
 - 🪟 **Normal app + menu bar shortcut** — Dock icon and dashboard on launch; the tray icon opens a quick popover
 - 🔐 **No password prompts** — install helper once, done forever
+
+## Focus Shield
+
+<p align="center">
+  <img src="docs/images/focus-tab.png" width="640" alt="MacClosedAwake Focus tab — Block or Vault distracting apps, unlocked by a challenge">
+</p>
+
+Pick an app, choose **Block** or **Vault**, and start a session. Block hides it while the
+session runs; Vault quits it, moves the bundle into a hidden vault and unregisters it from
+Launch Services. Opening or restoring one brings a borderless challenge — math, a short
+wait, or typing a passage — instead of a password. Passing grants a per-app grace window
+(default five minutes); “Give up” keeps it hidden.
+
+Only user-installed apps under `/Applications` and `~/Applications` can be vaulted; Apple
+and system apps are block-only. Bundles are never deleted, and quitting the app ends the
+session and restores normal behaviour.
 
 ## Perfect for
 
