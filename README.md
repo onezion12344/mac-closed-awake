@@ -12,6 +12,10 @@
   <img src="landing/demo.gif" alt="MacClosedAwake Demo" width="400">
 </p>
 
+<p align="center">
+  <a href="https://onezion12344.github.io/mac-closed-awake/#video"><b>▶ Watch the 30-second launch film</b></a>
+</p>
+
 ## Why?
 
 You're vibe coding with Claude Code, Cursor, or Copilot. A 2-hour build is running. You close your lid to go grab coffee. **Everything dies.**
