@@ -77,6 +77,40 @@ private final class RecordingRunner: TaskpolicyRunning, @unchecked Sendable {
     }
 }
 
+/// Records a call when it finishes, not when it starts. The stale pid is slow
+/// so a quit that does not wait for the restore is visible as an out-of-order
+/// full promotion.
+private final class SlowStaleRunner: TaskpolicyRunning, @unchecked Sendable {
+    struct Call: Equatable {
+        let mode: RuleMode
+        let pid: pid_t
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    let staleStart: AsyncStream<Void>
+    private let staleStartContinuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (staleStart, staleStartContinuation) = AsyncStream.makeStream(of: Void.self)
+    }
+
+    func apply(_ mode: RuleMode, to pid: pid_t) async -> Bool {
+        if pid == 999 {
+            staleStartContinuation.yield()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        lock.withLock { recorded.append(Call(mode: mode, pid: pid)) }
+        return true
+    }
+
+    func applySync(_ mode: RuleMode, to pid: pid_t) -> Bool { false }
+
+    var calls: [Call] {
+        lock.withLock { recorded }
+    }
+}
+
 private struct FakeApps: RunningAppListing {
     let apps: [RunningApp]
 
@@ -313,8 +347,8 @@ struct RulesRuntimeTests {
         #expect(store.controlled.isEmpty)
     }
 
-    @Test("A stale applied file is promoted synchronously at init and deleted")
-    func crashRestore() throws {
+    @Test("A stale applied file is promoted before enforcement and deleted")
+    func crashRestore() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -322,15 +356,88 @@ struct RulesRuntimeTests {
         try JSONSerialization.data(withJSONObject: ["999": "eco"]).write(to: applied)
 
         let runner = RecordingRunner()
-        _ = RulesStore(
+        let store = RulesStore(
             rulesURL: dir.appendingPathComponent("core-rules.json"),
             appliedURL: applied,
             runner: runner,
             tree: FakeTree(map: [:]),
             apps: FakeApps(apps: [])
         )
-        #expect(runner.restored == [RecordingRunner.Call(mode: .full, pid: 999)])
+        store.restoreStaleInBackground()
+        await store.awaitStaleRestore()
+        #expect(runner.calls == [RecordingRunner.Call(mode: .full, pid: 999)])
         #expect(!FileManager.default.fileExists(atPath: applied.path))
+    }
+
+    @Test("Quit waits for the startup restore before promoting")
+    func quitWaitsForRestore() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let applied = dir.appendingPathComponent("core-applied.json")
+
+        let runner = SlowStaleRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: applied,
+            runner: runner,
+            tree: FakeTree(map: [100: [100]]),
+            apps: FakeApps(apps: [app])
+        )
+        // A live rule gives the quit path its own pid to promote, then a
+        // crash record is laid over the applied file for the next launch.
+        _ = await store.set(bundleId: "com.foo", mode: .eco, isPro: false, pids: [100])
+        await store.tick(frontBundleId: nil, isPro: false)
+        try JSONSerialization.data(withJSONObject: ["999": "eco"]).write(to: applied)
+
+        store.restoreStaleInBackground()
+        // Wait until the stale promotion is inside its slow apply, so a quit
+        // that skips the await would overtake it.
+        var starts = runner.staleStart.makeAsyncIterator()
+        _ = await starts.next()
+        await store.restoreAll()
+
+        let fulls = runner.calls.filter { $0.mode == .full }
+        #expect(fulls == [
+            SlowStaleRunner.Call(mode: .full, pid: 999),
+            SlowStaleRunner.Call(mode: .full, pid: 100),
+        ])
+        let leftover = (try? String(contentsOf: applied, encoding: .utf8)) ?? ""
+        #expect(!leftover.contains("999"))
+    }
+
+    @Test("Enforcement waits for the startup restore")
+    func restoreOrdersBeforeEnforcement() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let applied = dir.appendingPathComponent("core-applied.json")
+        try JSONSerialization.data(withJSONObject: ["999": "eco"]).write(to: applied)
+
+        // A rule on disk, as after a restart; tick is the first enforcement
+        // and must not run before the startup restore finishes.
+        var document = RulesDocument()
+        document.rules["com.foo"] = AppRule(mode: .eco, name: "Foo", addedAt: 1)
+        try document.save(to: dir.appendingPathComponent("core-rules.json"))
+
+        let runner = RecordingRunner()
+        let app = RunningApp(bundleId: "com.foo", name: "Foo", pid: 100, bundlePath: "/Applications/Foo.app")
+        let store = RulesStore(
+            rulesURL: dir.appendingPathComponent("core-rules.json"),
+            appliedURL: applied,
+            runner: runner,
+            tree: FakeTree(map: [100: [100]]),
+            apps: FakeApps(apps: [app])
+        )
+        store.restoreStaleInBackground()
+        await store.tick(frontBundleId: nil, isPro: false)
+
+        // The stale promotion must land first; otherwise it would undo the
+        // rule tick's fresh Eco application while lastApplied still says Eco.
+        #expect(runner.calls.first == RecordingRunner.Call(mode: .full, pid: 999))
+        #expect(store.lastApplied[100] == .eco)
+        #expect(runner.modes(for: 100).last == .eco)
     }
 
     @Test("Pinned thermal pids survive tick cleanup and are restored on quit")

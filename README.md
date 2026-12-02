@@ -90,4 +90,6 @@ cd mac-closed-awake
 
 ## License
 
-MIT
+PolyForm Noncommercial 1.0.0 — source-available for noncommercial use.
+Commercial use requires a separate written licence; see `COMMERCIAL.md` and
+`NOTICE`.

@@ -20,17 +20,16 @@ public struct PMSetPowerReader: PowerReading {
 
     public func snapshot() async -> PowerSnapshot {
         await Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            process.arguments = ["-g", "batt"]
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
             do {
-                try process.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                return Self.parseBattery(String(decoding: data, as: UTF8.self))
+                // BoundedProcess waits on a termination handler and caps the
+                // run, so a stalled power daemon becomes a quick fallback
+                // instead of a 60 ms-per-poll run-loop wait.
+                let result = try BoundedProcess.run(
+                    executable: "/usr/bin/pmset",
+                    arguments: ["-g", "batt"],
+                    timeout: 4
+                )
+                return Self.parseBattery(result.stdout)
             } catch {
                 // Same conservative fallback as 1.12: if the reading fails, do
                 // not treat the machine as being on critical battery.

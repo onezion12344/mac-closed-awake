@@ -154,13 +154,19 @@ public struct TaskpolicyRunner: TaskpolicyRunning {
         process.arguments = [flag, "-p", String(pid)]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        // `waitUntilExit()` services the calling thread's run loop and has a
+        // ~60 ms floor per spawn; a termination handler observes the same exit
+        // in about a millisecond. Startup promotes every pid in
+        // core-applied.json, so that floor used to add seconds to launch.
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         do {
             try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
         } catch {
             return false
         }
+        finished.wait()
+        return process.terminationStatus == 0
     }
 }
 
@@ -248,8 +254,9 @@ public enum RulesError: LocalizedError {
 
 /// The 1.12 rule engine, with the same limits and the same crash safety.
 ///
-/// `restoreStale()` runs in `init`: pids demoted by a run that died must be
-/// promoted before any new rule is applied, otherwise they are stranded.
+/// Startup promotes pids demoted by a run that died before any new rule is
+/// applied, so they are never stranded in background QoS. The promotion runs
+/// in the background; enforcement paths wait for it.
 @MainActor
 public final class RulesStore {
     public static let freeLimit = 5
@@ -274,6 +281,7 @@ public final class RulesStore {
     private let apps: RunningAppListing
     private var ticking = false
     private var lastSavedApplied: Data?
+    private var restoreTask: Task<Void, Never>?
 
     public struct Controlled: Equatable, Sendable {
         public var pids: Set<pid_t>
@@ -294,7 +302,6 @@ public final class RulesStore {
         self.tree = tree
         self.apps = apps
         self.document = RulesDocument.load(from: rulesURL)
-        restoreStale()
     }
 
     // MARK: - Pure policy
@@ -420,6 +427,7 @@ public final class RulesStore {
         if Self.activeRules(document.rules).isEmpty && controlled.isEmpty { return }
         ticking = true
         defer { ticking = false }
+        await awaitStaleRestore()
 
         let byBundle = Self.outermostApps(apps.runningApps())
         let allowed = Self.allowedRuleIds(document.rules, isPro: isPro)
@@ -474,6 +482,7 @@ public final class RulesStore {
     /// bookkeeping cannot forget a thermal demotion that holds no rule.
     @discardableResult
     public func applyPids(_ pids: [pid_t], mode: RuleMode, keep: Bool = false) async -> Int {
+        await awaitStaleRestore()
         var count = 0
         for pid in Set(pids) where Self.isEligible(pid) {
             if await runner.apply(mode, to: pid) {
@@ -502,6 +511,11 @@ public final class RulesStore {
     /// Quit path. Promote everything this process ever demoted, including
     /// thermal pins, then clear the crash-safety file.
     public func restoreAll() async {
+        // The startup promotion may still be running. Let it finish first:
+        // otherwise this clears the applied file while stale pids are only
+        // half promoted, and the unpromoted ones are stranded in background
+        // QoS with no record left for the next launch.
+        await awaitStaleRestore()
         var pids: Set<pid_t> = []
         for record in controlled.values { pids.formUnion(record.pids) }
         pids.formUnion(lastApplied.keys)
@@ -517,13 +531,37 @@ public final class RulesStore {
 
     // MARK: - Crash safety
 
-    private func restoreStale() {
+    /// Starts promoting every pid a previous run left demoted.
+    ///
+    /// This runs off the launch path: the applied file can hold a hundred or
+    /// more pids after a crash, and promoting them synchronously in `init`
+    /// blocked the window for seconds. Enforcement paths call
+    /// `awaitStaleRestore()` first, so a late promotion can never land after a
+    /// new rule was applied.
+    public func restoreStaleInBackground() {
+        guard restoreTask == nil else { return }
+        restoreTask = Task { [weak self] in
+            guard let self else { return }
+            await self.restoreStale()
+            self.restoreTask = nil
+        }
+    }
+
+    /// Waits for the startup restore, when one was started. Safe to call
+    /// repeatedly and from every enforcement path.
+    public func awaitStaleRestore() async {
+        if let task = restoreTask {
+            await task.value
+        }
+    }
+
+    private func restoreStale() async {
         guard let data = try? Data(contentsOf: appliedURL),
               let map = try? JSONSerialization.jsonObject(with: data) as? [String: String]
         else { return }
         for (key, mode) in map where mode == "eco" {
             guard let value = Int32(key), Self.isEligible(value) else { continue }
-            _ = runner.applySync(.full, to: value)
+            _ = await runner.apply(.full, to: value)
         }
         try? FileManager.default.removeItem(at: appliedURL)
     }

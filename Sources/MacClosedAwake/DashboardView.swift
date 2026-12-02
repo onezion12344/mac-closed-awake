@@ -4,6 +4,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
     case timer = "Timer"
     case memory = "Memory & Heat"
     case core = "Core"
+    case focus = "Focus"
     case disk = "Disk"
     case blockers = "Sleep blockers"
     case settings = "Settings"
@@ -15,6 +16,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .timer: return "timer"
         case .memory: return "memorychip"
         case .core: return "cpu"
+        case .focus: return "shield.lefthalf.filled"
         case .disk: return "internaldrive"
         case .blockers: return "moon.zzz"
         case .settings: return "gearshape"
@@ -51,6 +53,8 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
         .preferredColorScheme(.dark)
+        .onAppear { state.setVisibleTab(tab) }
+        .onChange(of: tab) { _, newTab in state.setVisibleTab(newTab) }
     }
 
     private var sidebar: some View {
@@ -132,6 +136,7 @@ struct DashboardView: View {
         case .timer: return state.statusSubtitle
         case .memory: return "Measured with libproc — phys_footprint and CPU deltas, not ps averages"
         case .core: return "Eco biases to efficiency cores; Full restores the OS default"
+        case .focus: return "Blocked apps hide behind a challenge; vaulted apps leave Applications"
         case .disk: return "Read-only scan — only rebuildable caches can be deleted"
         case .blockers: return "Assertions belong to the process that took them"
         case .settings: return "Licence, helper, startup and Nuclear"
@@ -144,6 +149,7 @@ struct DashboardView: View {
         case .timer: TimerTab()
         case .memory: MemoryTab()
         case .core: CoreTab()
+        case .focus: FocusTab()
         case .disk: DiskTab()
         case .blockers: SleepBlockersTab()
         case .settings: SettingsTab()

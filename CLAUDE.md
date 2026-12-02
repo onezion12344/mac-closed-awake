@@ -116,8 +116,12 @@ than a byte count, and the old byte arithmetic silently dropped three of
 every four children. The tree is re-walked on every 2 s tick so helpers an
 app spawns after the rule is set still get the mode. Rules persist in
 `core-rules.json`, are keyed by `CFBundleIdentifier` (never a display name).
-Demoted pids are recorded in `core-applied.json` and promoted synchronously
-at init, so a force-killed run cannot strand an app in background QoS.
+Demoted pids are recorded in `core-applied.json`. Startup promotes them in a
+background task before any rule is applied, so a force-killed run cannot
+strand an app in background QoS, and a large file cannot block the window.
+`taskpolicy` waits on a termination handler rather than `waitUntilExit()`:
+the latter services a run loop and costs ~60 ms per spawn, which made a
+77-pid restore take five seconds.
 
 The live core badge follows the bundle's own executable. Helper processes
 are not a verdict on the rule: hidden Chromium/CEF renderers (WeChat's
@@ -143,6 +147,32 @@ There is no global "auto for background apps" switch. Over-limit rules left by
 a downgraded install are shown `locked`, not silently enforced. `tier`/`ts` in
 an activation code are ignored; the gate is the boolean `isPro`.
 
+## Focus Shield
+
+The Focus tab blocks or hides selected apps during a focus session. It is
+friction, not a security boundary: quitting MacClosedAwake ends the session,
+and an admin can undo a vault by moving the bundle back.
+
+- **Block** adds the bundle id to `focus-shield.json`. While a session is
+  active, `FocusController` observes
+  `NSWorkspace.didActivateApplicationNotification`; a blocked app is hidden and
+  a borderless `NSPanel` at `.screenSaver` level asks a math, wait, or typing
+  challenge. Passing grants a per-app grace window (default 5 minutes);
+  “Give up” keeps it hidden.
+- **Vault** quits the app, moves its `.app` bundle to `<config>/vault`, writes
+  `vault-manifest.json`, and runs `lsregister -u` on the original path.
+  Restoring requires the same challenge, then moves the bundle back and runs
+  `lsregister -f`. Only user-installed apps under `/Applications` or
+  `~/Applications` are eligible; Apple/system apps (`/System/Applications`,
+  `com.apple.*`) are block-only. The core refuses roots, non-`.app` paths,
+  nested bundles, and symlink escapes; `preflightVault` runs before the app is
+  quit. Bundles are never deleted.
+- Session state persists; grace does not. Quitting stops and saves the
+  session. There is no watchdog and no Screen Recording, Accessibility, or
+  Automation permission.
+- Data: `focus-shield.json`, `vault-manifest.json`, `vault/` beside
+  `config.json`; `MCA_CONFIG_DIR` redirects all of them.
+
 ## Memory & Heat
 
 - **Memory** is `phys_footprint` from `proc_pid_rusage` in a compiled probe
@@ -158,6 +188,11 @@ an activation code are ignored; the gate is the boolean `isPro`.
   (they belong to the process that took them); the thermal guard demotes up to
   three background apps ≥8 % CPU at `serious`/`critical`, skipping the front
   app and any app with a rule.
+- **Panel work follows the visible tab.** The sampler runs only while Memory &
+  Heat is selected and the dashboard is on screen and not occluded; closing,
+  minimising or covering the window stops it. The Disk scan and the sleep
+  assertion read start on first selection of their tab, not at launch — the
+  disk scan alone runs four `du` processes over tens of gigabytes of caches.
 - **Animations**: the native app has none. The 1.12 animation-policy setting is
   read for compatibility and otherwise unused.
 

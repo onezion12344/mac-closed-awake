@@ -1,0 +1,17 @@
+MacClosedAwake
+Copyright (c) 2026 onezion12344. All rights reserved.
+
+The source in this repository is made available under the PolyForm
+Noncommercial License 1.0.0. See LICENSE.
+
+Commercial use is not licensed by default. See COMMERCIAL.md for how to
+request a commercial licence and the proposed criteria.
+
+Transition note: earlier versions of this repository declared the MIT License
+in package.json. Those grants are not revoked for copies already distributed
+under MIT. The PolyForm Noncommercial terms apply to new distributions from
+this commit onward. The scope of the change (native 2.0 vs the legacy Electron
+1.12 tree) should be confirmed by the copyright holder with counsel before
+relying on it.
+
+This notice is not legal advice.

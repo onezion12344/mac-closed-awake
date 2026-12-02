@@ -24,6 +24,7 @@ final class AppState: ObservableObject {
     let installer: HelperInstaller
     let power: PowerReading
     let assertionReader: SleepAssertionReading
+    let focus: FocusController
     private(set) var thermal: ThermalGuard!
 
     // Published snapshots — views never read mutable core state directly.
@@ -43,7 +44,13 @@ final class AppState: ObservableObject {
     @Published private(set) var scanningDisk = false
     @Published private(set) var frozenNames: [String] = []
     @Published private(set) var nuclearReady = false
+    @Published private(set) var focusState: FocusSnapshot
+    @Published private(set) var installedFocusApps: [InstalledApp] = []
+    @Published private(set) var focusVaultEligibility: [String: VaultEligibility] = [:]
     @Published private(set) var dashboardVisible = false
+    /// The tab currently on screen; heavy panel data is loaded only for it.
+    private(set) var visibleTab: DashboardTab?
+    private var dashboardOccluded = false
     @Published var busy: Set<String> = []
     @Published var banner: Banner?
 
@@ -53,6 +60,8 @@ final class AppState: ObservableObject {
 
     private let notifier: SystemNotifier
     private let workspaceListing = WorkspaceAppListing()
+    private let installedApps = InstalledAppsStore()
+    private var focusCancellables: Set<AnyCancellable> = []
     private var focusWatcher: FocusWatcher?
     private var uiTimer: Timer?
     private var rulesTimer: Timer?
@@ -63,6 +72,9 @@ final class AppState: ObservableObject {
     init() {
         let notifier = SystemNotifier()
         self.notifier = notifier
+        let focus = FocusController()
+        self.focus = focus
+        self.focusState = focus.snapshot
         let session = SessionStore(notifier: notifier)
         self.session = session
         self.rules = RulesStore()
@@ -101,6 +113,23 @@ final class AppState: ObservableObject {
             let latest = self.session.currentConfig
             if latest != self.config { self.config = latest }
         }
+
+        // The focus snapshot is a render-ready mirror; views never read the
+        // controller's mutable state directly.
+        focus.$snapshot
+            .receive(on: RunLoop.main)
+            .sink { [weak self] snapshot in self?.focusState = snapshot }
+            .store(in: &focusCancellables)
+
+        // A vault move or restore changes which bundles exist and which are
+        // running; rescan so the rows and their markers are current.
+        focus.onVaultChanged = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.refreshRunningApps()
+                await self.refreshFocusApps(force: true)
+            }
+        }
     }
 
     deinit {
@@ -115,6 +144,13 @@ final class AppState: ObservableObject {
     func start() {
         notifier.requestAuthorization()
         thermal.start()
+        // Loads the shield and starts observing app activation. The shield
+        // runs whenever a session is active, regardless of the visible tab.
+        focus.start()
+        // Promoting pids a crash left demoted used to run synchronously in
+        // RulesStore.init, so a 77-pid file blocked the window for ~5 s. The
+        // restore now runs in the background; rule application awaits it.
+        rules.restoreStaleInBackground()
         startTimers()
         Task {
             await session.resumeIfNeeded()
@@ -122,10 +158,8 @@ final class AppState: ObservableObject {
             await refreshHelper()
             await refreshPower()
             await refreshNuclearReady()
-            await refreshMemory()
             refreshRunningApps()
             await rulesTick()
-            await refreshAssertions()
         }
     }
 
@@ -161,19 +195,115 @@ final class AppState: ObservableObject {
         guard dashboardVisible != visible else { return }
         dashboardVisible = visible
         if visible {
-            startMemoryTimer()
+            // A closed window reports not-visible; do not let that stale flag
+            // keep the selected tab from loading when it is reopened. AppKit
+            // posts a fresh occlusion change if it is still covered.
+            dashboardOccluded = false
             Task {
-                await refreshMemory()
                 refreshRunningApps()
                 await rulesTick()
-                await refreshAssertions()
                 await refreshHelper()
                 await refreshPower()
+            }
+            applyTabActivity()
+        } else {
+            stopMemoryTimer()
+        }
+    }
+
+    /// The dashboard refreshes only what its selected tab shows. Sampling the
+    /// whole process table, reading every sleep assertion and scanning tens of
+    /// gigabytes of caches at every window open made the app feel heavy for
+    /// data nobody was looking at.
+    func setVisibleTab(_ tab: DashboardTab) {
+        visibleTab = tab
+        applyTabActivity()
+    }
+
+    /// A covered, minimised or other-Space window cannot be looked at, so
+    /// pause the panel work rather than sampling for an invisible view.
+    func setDashboardOccluded(_ occluded: Bool) {
+        guard dashboardOccluded != occluded else { return }
+        dashboardOccluded = occluded
+        if occluded {
+            stopMemoryTimer()
+        } else {
+            applyTabActivity()
+        }
+    }
+
+    /// Activating the app is the user asking to see current numbers. Refresh
+    /// only the tab they are looking at, rather than every panel at once.
+    func refreshVisibleTab() async {
+        guard dashboardVisible, !dashboardOccluded, let tab = visibleTab else { return }
+        switch tab {
+        case .memory:
+            await refreshMemory()
+        case .blockers:
+            await refreshAssertions()
+        case .disk:
+            // The usage card and hibernation warning read the memory/system
+            // snapshot, so the Disk tab needs it even though the sampler's
+            // 10 s loop stays bound to Memory & Heat.
+            await refreshMemory()
+            await refreshDiskIfNeeded()
+        case .core:
+            // Live-core badges are part of this tab's headline data.
+            await refreshMemory()
+            refreshRunningApps()
+            await rulesTick()
+        case .focus:
+            focus.refreshSnapshot()
+            refreshRunningApps()
+            await refreshFocusApps()
+        case .timer:
+            await refreshPower()
+        case .settings:
+            break
+        }
+    }
+
+    private func applyTabActivity() {
+        guard dashboardVisible, !dashboardOccluded else {
+            stopMemoryTimer()
+            return
+        }
+        guard let tab = visibleTab else {
+            stopMemoryTimer()
+            return
+        }
+        switch tab {
+        case .memory:
+            startMemoryTimer()
+            Task { await refreshMemory() }
+        case .disk:
+            stopMemoryTimer()
+            Task {
+                await refreshMemory()
                 await refreshDiskIfNeeded()
             }
-        } else {
-            memoryTimer?.invalidate()
-            memoryTimer = nil
+        case .blockers:
+            stopMemoryTimer()
+            Task { await refreshAssertions() }
+        case .core:
+            // Core is a consumer of the sampled process table, not a stranger
+            // to it: without a snapshot every badge would read "—".
+            startMemoryTimer()
+            refreshRunningApps()
+            Task {
+                await refreshMemory()
+                await rulesTick()
+            }
+        case .focus:
+            stopMemoryTimer()
+            focus.refreshSnapshot()
+            refreshRunningApps()
+            Task { await refreshFocusApps() }
+        case .timer:
+            stopMemoryTimer()
+            Task { await refreshPower() }
+        case .settings:
+            stopMemoryTimer()
         }
     }
 
@@ -184,6 +314,11 @@ final class AppState: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         memoryTimer = timer
+    }
+
+    private func stopMemoryTimer() {
+        memoryTimer?.invalidate()
+        memoryTimer = nil
     }
 
     // MARK: - Config
@@ -276,7 +411,12 @@ final class AppState: ObservableObject {
     // MARK: - Memory / heat
 
     func refreshMemory() async {
-        guard dashboardVisible else { return }
+        // Memory & Heat owns the recurring sampler, but Core and Disk render
+        // values from the same snapshot (core badges, disk usage, RAM-based
+        // hibernation warning). Allow those tabs to take a snapshot; the 10 s
+        // loop still runs only while Memory & Heat or Core is selected.
+        let consuming = visibleTab == .memory || visibleTab == .core || visibleTab == .disk
+        guard dashboardVisible, !dashboardOccluded, consuming else { return }
         memory = await sampler.snapshot()
         frozenNames = await sampler.frozenNames()
         thermalLevel = thermal.level
@@ -406,6 +546,66 @@ final class AppState: ObservableObject {
         await refreshMemory()
     }
 
+    // MARK: - Focus
+
+    /// The installed-app scan is tab-gated: it runs the first time Focus is
+    /// selected and is cached on the main actor afterwards. The shield itself
+    /// is not tab-gated — it observes activation while a session is active.
+    func refreshFocusApps(force: Bool = false) async {
+        if !force, !installedFocusApps.isEmpty { return }
+        let apps = force
+            ? await installedApps.reload()
+            : await installedApps.loadIfNeeded()
+        installedFocusApps = apps
+        // Eligibility is a file-system check; compute it once per scan rather
+        // than inside every row render.
+        focusVaultEligibility = Dictionary(
+            apps.map { app in
+                (app.bundleId, focus.eligibility(bundleId: app.bundleId, path: app.path))
+            },
+            uniquingKeysWith: { _, last in last }
+        )
+    }
+
+    func focusCanVault(bundleId: String, path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        if let known = focusVaultEligibility[bundleId] { return known == .eligible }
+        return focus.eligibility(bundleId: bundleId, path: path) == .eligible
+    }
+
+    func startFocusSession(minutes: Int?) {
+        focus.startSession(minutes: minutes)
+    }
+
+    func stopFocusSession() {
+        focus.stopSession()
+    }
+
+    func setFocusChallenge(_ challenge: FocusChallenge) {
+        focus.setChallenge(challenge)
+    }
+
+    func setFocusGraceMinutes(_ minutes: Int) {
+        focus.setGraceMinutes(minutes)
+    }
+
+    func setFocusMode(
+        _ mode: FocusAppMode,
+        bundleId: String,
+        name: String,
+        path: String
+    ) {
+        Task { await focus.setMode(bundleId: bundleId, name: name, path: path, mode: mode) }
+    }
+
+    func restoreVaultedApp(bundleId: String) {
+        focus.beginRestore(bundleId: bundleId)
+    }
+
+    func clearFocusError() {
+        focus.clearError()
+    }
+
     // MARK: - Sleep blockers
 
     func refreshAssertions() async {
@@ -476,6 +676,9 @@ final class AppState: ObservableObject {
         guard !scanningDisk else { return }
         scanningDisk = true
         diskItems = await DiskCleanup.scan()
+        // The usage card is built from the memory/system snapshot; a rescan
+        // is also the moment its free-space number should catch up.
+        await refreshMemory()
         scanningDisk = false
     }
 
@@ -494,6 +697,7 @@ final class AppState: ObservableObject {
             banner = Banner(text: error.localizedDescription, tone: .error)
         }
         diskItems = await DiskCleanup.scan()
+        await refreshMemory()
         scanningDisk = false
     }
 
@@ -573,7 +777,7 @@ final class AppState: ObservableObject {
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "2.1.3"
+            ?? "2.2.0"
     }
 
     // MARK: - Nuclear

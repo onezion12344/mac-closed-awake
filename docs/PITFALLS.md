@@ -162,6 +162,177 @@ for (const line of lines) {
 
 ---
 
+## Foundation `Process.waitUntilExit` Has a ~60 ms Run-Loop Floor (Native 2.0)
+
+**Problem:** Launching with a 77-pid `core-applied.json` took 5.46–5.50 s to show the dashboard. The same 77 `taskpolicy` spawns took 0.45 s from a shell.
+
+**Root Cause:** `RulesStore.init` promoted stale pids synchronously with `Process.waitUntilExit()`. On this macOS, `waitUntilExit()` services the calling thread's run loop and cost **66.5 ms per sequential spawn** (20 spawns = 1.33 s wall, 0.02 s user + 0.03 s sys). A termination handler plus `DispatchSemaphore` observed the same exits in **1.0 ms each**; raw `posix_spawn` + `waitpid` took 0.8 ms.
+
+**Fix:** `TaskpolicyRunner` waits on a termination handler. Stale promotion moved out of `RulesStore.init` into a background task; `tick()`/`applyPids()` await it so a late promotion cannot undo a fresh rule.
+
+**Verification (2026-12-02):** launch with 77 stale pids fell from 5.46–5.50 s (3 runs) to 0.70–1.06 s (4 runs); the applied file is consumed ~1.8 s after launch while the window is already up. `./scripts/test.sh`: 100 passed.
+
+**Lesson logged:** Wall-clock in a GUI app is not CPU. A blocking API that polls a run loop can add seconds at 60 ms a call while showing almost no CPU time.
+
+---
+
+## Fresh Install Opens a 1×32 Dashboard (Native 2.0)
+
+**Problem:** With no saved `windowBounds`, the dashboard opened as a 1 px wide sliver.
+
+**Root Cause:** `NSWindow(contentViewController:)` sizes itself to the hosting view's fitting size; SwiftUI reported 1×32 before layout. Setting `contentMinSize` afterwards only constrains user resizing, not the initial frame.
+
+**Fix:** `presentDashboard` sets the content size to the 640×600 minimum when `applySavedFrame` reports no usable saved frame.
+
+**Verification (2026-12-02):** a fresh-config smoke launch reports a 640×632 frame (640×600 content + titlebar), previously 1×32.
+
+**Lesson logged:** A minimum size is not an initial size.
+
+---
+
+## Dashboard Open Scanned ~60 GB of Caches (Native 2.0)
+
+**Problem:** Every launch spent seconds of disk I/O scanning WeChat, Edge, Notion, Homebrew, `~/Library/Caches` and more, even when the Disk tab was never opened. The Memory sampler and sleep-assertion reader also ran regardless of which tab was visible.
+
+**Root Cause:** `setDashboardVisible(true)` eagerly called `refreshDiskIfNeeded`, `refreshMemory` and `refreshAssertions`.
+
+**Fix:** Panel work follows the selected tab; the window's occlusion state pauses it. The Disk scan starts on first selection of the Disk tab. Measured scan cost: 12 existing paths, ~2.5–4 s wall at four-way `du` concurrency, ~60 GB traversed.
+
+**Verification (2026-12-02):** no `du -sk` at launch; the Disk tab starts four `du` processes ~500 ms after selection. Idle CPU with an active session fell from 0.60 s/30 s (2.0%) to 0.18 s/30 s (0.6%).
+
+**Lesson logged:** "Dashboard is visible" is not "the user is looking at this panel". Bind work to the selected tab, not to the window.
+
+---
+
+## Tab Gating Must Include the Consumers (Native 2.0)
+
+**Problem:** After panel work was bound to the selected tab, Core's "Live core" badges showed "—" for every app and Disk's usage card showed "Waiting for the first system sample…" unless the user first opened Memory & Heat.
+
+**Root Cause:** `refreshMemory()` was gated on `visibleTab == .memory`, but `CoreTab.coreState` and `DiskTab.disk`/`ramGB` render from the same `state.memory` snapshot. The tab that produces a datum is not necessarily the only tab that reads it.
+
+**Fix:** The snapshot is allowed for `.memory`, `.core` and `.disk`; Core runs the 10 s sampler while selected; Disk takes one snapshot on selection and on rescan/delete.
+
+**Verification (2026-12-02):** headless Core smoke screenshot shows live `full`/`eco` badges; Disk smoke shows **14 GB free of 460 GB, 97% used** and the RAM hibernation warning without visiting Memory & Heat.
+
+**Lesson logged:** When gating work by screen, enumerate the consumers of its output, not just the panel it is named after.
+
+---
+
+## A Quit Path Must Await In-Flight Repair (Native 2.0)
+
+**Problem:** Moving the startup stale-pid restore into a background task opened a race with quit and Nuclear: `restoreAll()` could clear `core-applied.json` while the promotion was half done, stranding the remaining pids in background QoS with no record.
+
+**Root Cause:** `RulesStore.restoreAll()` promoted its own set and called `saveApplied()` without awaiting the restore task started by `restoreStaleInBackground()`.
+
+**Fix:** `restoreAll()` begins with `await awaitStaleRestore()`. The regression test `Quit waits for the startup restore before promoting` holds the stale apply open; without the await it promotes only the live pid, with it the stale pid is promoted first.
+
+**Lesson logged:** A background repair is not finished until every destructive path either waits for it or cannot overlap it.
+
+---
+
+## Vault Eligibility Must Require a Real .app Bundle (Native 2.0)
+
+**Problem:** The first `AppVault.eligibility` accepted the application root
+itself (`~/Applications`) and paths nested inside a bundle
+(`/Applications/Foo.app/Contents/MacOS/Foo`). A bad caller could move the whole
+Applications folder or rip an executable out of a live bundle.
+
+**Root Cause:** Containment used a string prefix check that returned true when
+`path == root`, and there was no requirement that the candidate be a directory
+with an `.app` suffix or that no ancestor was itself a bundle.
+
+**Fix:** Require a strict descendant of an allowed root, an existing directory
+with an `.app` suffix, and no `.app` ancestor under the root. Resolve symlinks
+before containment so a symlinked parent cannot escape the roots. Tests cover
+the root, a plain file, a nested executable, a nested `.app`, and a symlinked
+parent.
+
+**Lesson logged:** A path check that only asks "is this under the folder?" is
+not an app check. Ask what the path *is*, not only where it starts.
+
+---
+
+## A Vault Manifest Must Be Loaded Before It Is Overwritten (Native 2.0)
+
+**Problem:** `AppVault.vault()` saved the in-memory `entries` wholesale. If the
+existing manifest was corrupt or `load()` had not run, vaulting B wrote a
+manifest containing only B; bundle A stayed hidden with no record.
+
+**Root Cause:** `init` did not load, `load()` could throw, and `save()` did not
+check whether the on-disk manifest had ever been read.
+
+**Fix:** Track `manifestSynchronized`, set only by a successful `load()`
+(including the missing-file case) or a successful `save()`. `vault()` and
+`save()` throw `manifestNotLoaded` when the manifest exists but this instance
+never loaded it. Tests cover the overwrite scenario.
+
+**Lesson logged:** A manifest is state, not a cache. Never replace a file whose
+current contents you have not successfully read.
+
+---
+
+## Quit Only After the Vault Preflight Passes (Native 2.0)
+
+**Problem:** The controller terminated the target app, then called
+`AppVault.vault()`, which discovered a missing manifest, an occupied
+destination, or an unsafe bundle id. The user lost the running app and the
+vault failed.
+
+**Root Cause:** The destructive step (quit) ran before the checks that could
+reject the operation; the warning said vault actions were disabled but nothing
+enforced it.
+
+**Fix:** Add `AppVault.preflightVault(...)` and call it before any
+`terminate()`. Track a failed manifest load as `vaultUnavailable`; disable the
+Vault segments and refuse the action before touching the app. Re-query running
+instances after the quit poll so a relaunch aborts the move.
+
+**Lesson logged:** Order every destructive flow as validate → destroy → commit.
+A preflight that runs after the quit is a postmortem.
+
+---
+
+## Never Offer to Vault the App Itself (Native 2.0)
+
+**Problem:** The Focus tab listed every installed app, including
+`/Applications/MacClosedAwake.app`. Choosing Vault sent `terminate()` to the
+running app; the process exited before the move, so the vault never happened.
+
+**Root Cause:** The app list and the controller had no self-bundle guard; only
+the activation observer ignored the app's own bundle id.
+
+**Fix:** Filter `Bundle.main.bundleIdentifier` from the rows, and refuse the
+self bundle in `setMode` and `vaultApp` before any preflight or terminate.
+
+**Lesson logged:** An app that manages other apps must treat itself as a
+special case in every action, not only in the observer.
+
+---
+
+## A 640 pt Table Must Not Wrap Its Mode Labels (Native 2.0)
+
+**Problem:** At the 640 pt content minimum, the Focus tab's app table wrapped
+“BLOCK ONLY” vertically and stretched rows; a redundant system tag beside the
+app name had been compressed to zero width and produced a stray vertical
+dashed line.
+
+**Root Cause:** A duplicate “BLOCK ONLY” tag competed with the Mode column for
+a narrow row; the table did not constrain the Mode column or row height.
+
+**Fix:** Remove the duplicate tag; keep “Block only”/“Vault unavailable” on one
+line (`lineLimit(1)`, `fixedSize(horizontal: true)`); give Mode a fixed 200 pt
+column; use uniform `minHeight` rows and explicit 1 pt separators instead of
+`Divider()`.
+
+**Verification (2026-12-02):** headless Focus-tab smoke at 640×600 shows
+single-height rows, one-line labels, and no vertical artifact
+(`docs/images/focus-tab.png`).
+
+**Lesson logged:** A minimum window size is a layout test, not just a resize
+limit. Duplicate labels in a narrow column fail loudly.
+
+---
+
 ## Summary of Verified Pitfalls
 
 | Issue | Status | Fix Applied |
@@ -171,7 +342,17 @@ for (const line of lines) {
 | Test Stripe links | ⏸ Pending | TODO comments added, must swap before launch |
 | Activation code format | ✅ Resolved | Ed25519 selected & implemented |
 | GitHub push decision | ⏸ Owner-gated | Command prepared, waiting for approval |
+| `waitUntilExit` run-loop floor | ✅ Fixed | Termination handler wait; background stale restore |
+| Fresh-install 1×32 window | ✅ Fixed | 640×600 default when no saved frame |
+| Eager dashboard scan/sampling | ✅ Fixed | Tab-gated work + occlusion pause |
+| Tab gating missed output consumers | ✅ Fixed | Core/Disk snapshot the memory data they render |
+| Quit raced the background restore | ✅ Fixed | `restoreAll()` awaits the restore first |
+| Vault accepted root/nested paths | ✅ Fixed | Strict `.app` descendant + symlink resolution |
+| Vault manifest overwrite | ✅ Fixed | `manifestSynchronized` / `manifestNotLoaded` |
+| Vault quit before preflight | ✅ Fixed | `preflightVault` before `terminate()` |
+| App could vault itself | ✅ Fixed | Self-bundle filter + controller guards |
+| Focus table wrapped labels | ✅ Fixed | Fixed Mode column, one-line labels, uniform rows |
 
 ---
 
-*Last updated: 2026-07-29. Written during Phase 6 delivery.*
+*Last updated: 2026-12-02. Native 2.0 performance and Focus Shield pitfalls added.*

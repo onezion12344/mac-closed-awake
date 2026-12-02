@@ -367,28 +367,19 @@ public struct NativeSystemMetrics: SystemMetricsReading {
     }
 
     public static func pressureFreePercent() -> Double? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/memory_pressure")
-        process.arguments = ["-Q"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            let output = String(decoding: data, as: UTF8.self)
-            guard let range = output.range(
-                of: #"free percentage:\s*([\d.]+)"#,
-                options: .regularExpression
-            ) else { return nil }
-            let token = output[range]
-                .split(whereSeparator: { !$0.isNumber && $0 != "." })
-                .last
-            return token.flatMap { Double($0) }
-        } catch {
-            return nil
-        }
+        guard let output = try? BoundedProcess.run(
+            executable: "/usr/bin/memory_pressure",
+            arguments: ["-Q"],
+            timeout: 3
+        ).stdout else { return nil }
+        guard let range = output.range(
+            of: #"free percentage:\s*([\d.]+)"#,
+            options: .regularExpression
+        ) else { return nil }
+        let token = output[range]
+            .split(whereSeparator: { !$0.isNumber && $0 != "." })
+            .last
+        return token.flatMap { Double($0) }
     }
 }
 

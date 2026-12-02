@@ -375,6 +375,60 @@ Respond with one of:
 
 ---
 
+## ADR-007: Tab-Scoped Panel Work and Off-Main Crash Restore
+
+**Date:** 2026-12-02
+**Status:** ✅ Accepted (auto-resolved implementation decision)
+
+**Context:** Opening the dashboard eagerly sampled the full process table, read every sleep assertion and scanned twelve cache paths with four `du` processes (~60 GB) regardless of which tab was visible. Separately, `RulesStore.init` promoted every pid in `core-applied.json` synchronously; a 77-pid file blocked the window for ~5 s because `Process.waitUntilExit()` has a ~60 ms run-loop floor per spawn.
+
+**Options considered:**
+
+1. Keep eager refresh and optimize each worker. Rejected: the work is not needed until its panel is visible, and the scan competes with the app the user is opening.
+2. Delay all refreshes with a timer after launch. Rejected: still spends work on invisible panels and leaves the visible tab stale.
+3. Bind each panel's work to the selected tab and pause when the window is occluded; move the crash restore off the launch path, with enforcement waiting for it.
+
+**Decision:** Option 3. `AppState` tracks the visible tab and occlusion. `setVisibleTab` starts/stops the sampler, triggers the Disk scan on first selection and refreshes assertions on selection; `refreshVisibleTab` keeps app activation fresh. Tabs that render from the memory snapshot (Core badges, Disk usage and RAM warning) may take one; Core runs the 10 s sampler while selected. `RulesStore.restoreStaleInBackground()` runs the promotion off the launch path, and `tick()`/`applyPids()`/`restoreAll()` await it so a late promotion cannot undo a new rule and a quit cannot clear the crash record mid-promotion.
+
+**Consequences:**
+
+- Launch with 77 stale pids: 5.5 s → ~0.9 s.
+- Idle CPU with an active session: 2.0% → 0.6%.
+- No disk scan until the Disk tab is opened.
+- Panel data is current when its tab appears; the Memory tab samples on selection.
+- Helper socket protocol unchanged.
+
+**Evidence:** `docs/PITFALLS.md` entries dated 2026-12-02; the ordering test in `Tests/MCACoreTests/RulesSamplerTests.swift`; launch and CPU measurements in `.superpowers/sdd/progress.md`.
+
+---
+
+## ADR-008: Focus Shield — Block/Vault with a Non-Password Challenge
+
+**Date:** 2026-12-02
+**Status:** ✅ Accepted (owner request; implementation reviewed)
+
+**Context:** The owner wanted to hide distracting macOS apps during study and require a challenge (not a password) to open them. Ready-made apps do not combine per-app hiding with a non-password challenge: Cold Turkey blocks/quits but does not hide icons and uses typed text/delay/password; Focus Lock hides non-picked apps for a session but ends the whole session; PrivyDock and Cloak hide apps but unlock with the Mac password/Touch ID; Screen Time limits use a passcode. The owner runs Dayflow separately for activity, so MacClosedAwake must not duplicate it.
+
+**Options considered:**
+
+1. Use a third-party blocker. Rejected: none offers the per-app non-password challenge; the closest tools are session-wide or password-based.
+2. Keep apps in place and only block activation. Lower risk, but the icons remain visible and Spotlight/Apps view still exposes them.
+3. Add a reversible vault: quit the app, move its `.app` bundle to a hidden vault, unregister it from Launch Services, and require the same challenge to restore. Apple/system apps remain block-only because SIP protects them.
+
+**Decision:** Option 3 plus block mode. The Focus tab offers Off / Block / Vault. A blocked app is hidden and challenged on activation; a vaulted app is moved and restored only after the challenge. The vault is limited to user apps under `/Applications` or `~/Applications`, never deletes a bundle, and keeps a manifest so a crash cannot orphan it. It is friction, not enforcement: quitting MacClosedAwake ends the session, and an admin can undo a vault. No Screen Recording, Accessibility, or Automation permission; no Dayflow integration.
+
+**Consequences:**
+
+- Per-app hide + challenge without a password.
+- Vault can break helpers/updates for apps that hardcode their path; restore is the escape hatch.
+- Apple/system apps cannot be vaulted; they are block-only.
+- Quitting the app ends the session; there is no watchdog.
+- A vaulted bundle stays hidden across launches until restored.
+
+**Evidence:** `docs/PITFALLS.md` entries dated 2026-12-02; 173 tests; Focus tab smoke at `docs/images/focus-tab.png`; review reports under `.superpowers/sdd/2026-12-02-focus-activity/`.
+
+---
+
 ## Summary of All Decisions
 
 | ADR ID | Topic | Status | Date |
@@ -385,7 +439,9 @@ Respond with one of:
 | 004 | Lemon Squeezy vs Stripe | ✅ Rejected | 2026-07-29 |
 | 005 | GitHub Push Access | ⏸ Owner-Gated | 2026-07-29 |
 | 006 | Live Links vs Webhook Automation | ⏸ Owner-Gated | 2026-08-01 |
+| 007 | Tab-scoped panel work + off-main crash restore | ✅ Accepted | 2026-12-02 |
+| 008 | Focus Shield: block/vault + non-password challenge | ✅ Accepted | 2026-12-02 |
 
 ---
 
-*Last updated: 2026-08-01. ADR-006 added (Stripe integration scope — owner-gated).*
+*Last updated: 2026-12-02. ADR-008 added (Focus Shield).*

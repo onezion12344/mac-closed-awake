@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             await self.state.refreshHelper()
             await self.state.refreshPower()
-            await self.state.refreshMemory()
+            await self.state.refreshVisibleTab()
         }
     }
 
@@ -326,7 +326,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.backgroundColor = NSColor(Theme.background)
         window.delegate = self
         window.center()
-        applySavedFrame(to: window)
+        if !applySavedFrame(to: window) {
+            // NSWindow(contentViewController:) takes its initial size from the
+            // hosting view's fitting size, and SwiftUI reports a 1×32 sliver
+            // here until it has been laid out. A fresh install has no saved
+            // frame, so open at the documented content minimum.
+            window.setContentSize(window.contentMinSize)
+        }
         if let forcedSize {
             window.setContentSize(forcedSize)
         }
@@ -335,6 +341,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func reveal(_ window: NSWindow, activate: Bool) {
+        // Reopening a minimised dashboard must actually bring it back; a
+        // key-and-order-front on a minimised window does not, and the panel
+        // would keep sampling for a window nobody can see.
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
         state.setDashboardVisible(true)
         if activate {
             window.makeKeyAndOrderFront(nil)
@@ -344,21 +356,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func applySavedFrame(to window: NSWindow) {
-        guard state.config.restoreWindow, let bounds = state.config.windowBounds else { return }
+    /// Returns true when a saved frame was usable, false when the caller must
+    /// choose a default size.
+    @discardableResult
+    private func applySavedFrame(to window: NSWindow) -> Bool {
+        guard state.config.restoreWindow, let bounds = state.config.windowBounds else { return false }
         let frame = NSRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
         let content = window.contentRect(forFrameRect: frame)
         guard content.width >= window.contentMinSize.width,
-              content.height >= window.contentMinSize.height else { return }
-        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
-            var clamped = frame
-            let visible = screen.visibleFrame
-            clamped.size.width = min(clamped.width, visible.width)
-            clamped.size.height = min(clamped.height, visible.height)
-            clamped.origin.x = min(max(clamped.origin.x, visible.minX), visible.maxX - clamped.width)
-            clamped.origin.y = min(max(clamped.origin.y, visible.minY), visible.maxY - clamped.height)
-            window.setFrame(clamped, display: false)
-        }
+              content.height >= window.contentMinSize.height else { return false }
+        guard let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) })
+        else { return false }
+        var clamped = frame
+        let visible = screen.visibleFrame
+        clamped.size.width = min(clamped.width, visible.width)
+        clamped.size.height = min(clamped.height, visible.height)
+        clamped.origin.x = min(max(clamped.origin.x, visible.minX), visible.maxX - clamped.width)
+        clamped.origin.y = min(max(clamped.origin.y, visible.minY), visible.maxY - clamped.height)
+        window.setFrame(clamped, display: false)
+        return true
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -381,6 +397,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidDeminiaturize(_ notification: Notification) {
         guard notification.object as? NSWindow === dashboard else { return }
         state.setDashboardVisible(true)
+    }
+
+    /// A dashboard covered by other windows, or parked on another Space, is
+    /// not being looked at. Pause the panel work instead of sampling for an
+    /// invisible view.
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard notification.object as? NSWindow === dashboard else { return }
+        state.setDashboardOccluded(!(dashboard?.occlusionState.contains(.visible) ?? false))
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -415,6 +439,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         terminating = true
         saveFrame()
         Task {
+            // Quitting ends a focus session; persist the stopped state before
+            // the process goes away so the next launch cannot resume it.
+            state.focus.shutdown()
             await state.session.shutdown()
             _ = await state.sampler.thawAll()
             await state.rules.restoreAll()
