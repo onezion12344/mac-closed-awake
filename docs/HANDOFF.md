@@ -92,6 +92,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
+- **GitHub release `v2.2.0`** with the native DMG (trial + agent-native beta); `releases/latest` now resolves to it.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
 - Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
   active trial as Pro for rules/Auto/the five-app limit; Settings shows days.
@@ -124,8 +125,8 @@ with a 15 s artifact-settle delay.
 
 - Deploy the Stripe Worker for automatic key delivery (`scripts/deploy-worker.sh`),
   or keep manual key minting and change the “Instant license key” copy.
-- Publish a `v2.2.0` GitHub release so the download button/bookmark points at
-  the current build (the latest release may lag the app version).
+- Keep the `v2.2.0` release notes in sync when the film label fix or Stripe
+  live links land.
 - Add a Chinese-caption or 9:16 cut of the film.
 - Update `docs/PITFALLS.md` with any new native-era failures.
 
