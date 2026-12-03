@@ -5,7 +5,7 @@ the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
 **Current:** Native 2.0, version **2.2.0**, macOS 14+, 189 tests / 36 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
-**Status:** shipping; live Stripe links are wired. Remaining: a real-card smoke test, agent-native live-path verification, and the final film SHA swap.
+**Status:** shipping; live Stripe links and the fixed Codex film are live. Remaining: a real-card smoke test and agent-native live-path verification.
 
 Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
 root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
@@ -93,6 +93,8 @@ with a 15 s artifact-settle delay.
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
 - **GitHub release `v2.2.0`** with the native DMG (trial + agent-native beta); `releases/latest` now resolves to it.
+- Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
+- Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
 - Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
   active trial as Pro for rules/Auto/the five-app limit; Settings shows days.
@@ -111,8 +113,8 @@ with a 15 s artifact-settle delay.
    live links and the `mca-license` worker are in place; no live charge was run.
    Buy the lowest-value SKU with a real card, confirm the key, refund, and
    check the worker success page.
-2. **Final film label — fixed.** The 41 s frame now reads “Codex”; the live film
-   is SHA `34ba43d0…` (13,526,914 bytes). The poster at 15.5 s is unchanged.
+2. **Final film label — fixed and live.** The 41 s frame reads “Codex”; the
+   live film is SHA `34ba43d0…` (13,526,914 bytes). The poster at 15.5 s is unchanged.
 3. **Verify agent-native live path.** The UI is wired and builds, but the
    libproc cwd/process-table reader has only been unit-tested with fakes.
    Exercise it against real `claude`/`codex` sessions, then remove the beta tag.
