@@ -1,5 +1,12 @@
 # MacClosedAwake Key Decisions (ADR)
 
+> **Historical note (2026-12-04):** ADR-003 (Electron desktop app) and the
+> `main.js` references in ADR-004/006 describe the Electron era. Native 2.0
+> replaced the shell with AppKit + SwiftUI while keeping ADR-001's offline
+> Ed25519 licensing and ADR-006's Stripe Payment Links. Current build/test
+> instructions are in `docs/RUNBOOK.md` and `docs/NATIVE-2.0.md`; the ADRs are
+> kept as the decision record.
+
 **Architecture Decision Records** — context, options considered, decision, rationale, who decided. Every fork resolved and documented so future maintainers don't re-discover the same questions.
 
 ---

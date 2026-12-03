@@ -1,319 +1,182 @@
-# MacClosedAwake Handoff Document
+# MacClosedAwake Handoff
 
-**Developer handoff** — assume they have zero context. Every file/directory with one-line purpose, exact commands for dev/test/build/deploy, priority-sorted TODO list, honest status of what WORKS vs DOESN'T WORK.
+**Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
+the lid closed, schedules apps against the P/E split, blocks distractions, and
+freezes runaways.
+**Current:** Native 2.0, version **2.2.0**, macOS 14+, 189 tests / 36 suites.
+**Site:** https://onezion12344.github.io/mac-closed-awake/
+**Status:** shipping; live Stripe checkout is the only incomplete launch item.
+
+Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
+root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
+**not** the current app. See `docs/NATIVE-2.0.md` and `docs/RUNBOOK.md`.
 
 ---
 
-## What This Is
-
-**Product:** macOS menu bar app that prevents sleep when lid is closed (Mac 合盖不眠).  
-**Current status:** ✅ Production-ready pending Stripe production link swap. All core features implemented and tested. Ready for user testing once payment links updated.
-
-**One-sentence pitch:** Prevents Mac from sleeping when you close the lid and work on external monitor. No keyboard needed, no scripts required. Just open → toggle ON → done.
-
----
-
-## Architecture Overview
+## Architecture
 
 ```
-┌─────────────────────────────────────────────┐
-│           Menu Bar App (Electron)           │
-│  ┌──────────────┐  ┌─────────────────────┐  │
-│  │ Main Window  │  │   License Overlay   │  │
-│  │ - Toggle     │  │ - Activation Code   │  │
-│  │ - Status     │  │ - Buy Pro Link      │  │
-│  └──────────────┘  └─────────────────────┘  │
-└─────────────────┬───────────────────────────┘
-                  │ IPC Bridge
-                  ▼
-┌─────────────────────────────────────────────┐
-│         main.js (Main Process)              │
-│  - Tray menu + upgrade button               │
-│  - Ed25519 license verification             │
-│  - activate-license handler                 │
-└─────────────────┬───────────────────────────┘
-                  │ Spawn subprocess
-                  ▼
-┌─────────────────────────────────────────────┐
-│   Helper Process (Background Service)       │
-│  - Spawns: caffeinate -i                    │
-│  - Keeps awake while running                │
-│  - Auto-restarts if killed                  │
-└─────────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│ AppKit shell + SwiftUI tabs                  │
+│ Timer · Memory & Heat · Core · Focus · Disk  │
+│ Sleep blockers · Settings                    │
+└───────────────┬──────────────────────────────┘
+                │ AppState (one observable façade)
+┌───────────────▼──────────────────────────────┐
+│ MCACore (no AppKit)                          │
+│ Session · Rules · Sampler · Thermal · Disk   │
+│ Config · AgentRules (core, UI pending)       │
+└───────────────┬──────────────────────────────┘
+                │ Unix socket /tmp/com.mca.helper.sock
+┌───────────────▼──────────────────────────────┐
+│ mca-helper v3 (Swift)                        │
+│ pmset via two sudoers grants                 │
+└──────────────────────────────────────────────┘
 
-External Services:
-├── Stripe Checkout (payment links) ← SWAP TEST LINKS BEFORE LAUNCH
-├── Ed25519 Private Key (macOS Keychain / .env)
-└── Apple pmset/caffeinate (system APIs)
+Other interfaces:
+  MCP server   bun run mcp/server.ts   (agents)
+  Skill        /sleep-control          (Claude Code)
+  Landing      landing/ → GitHub Pages (static)
 ```
 
 ---
 
-## Code Map
+## Code map
 
-### Root Files
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `main.js` | Electron main process — tray, license verification, helpers | ✅ Works |
-| `preload.js` | IPC bridge (exposes API to renderer) | ✅ Works |
-| `index.html` | App UI (menu overlay, activation form, upgrade banner) | ✅ Works |
-| `package.json` | npm dependencies, build config, scripts | ✅ Works |
-| `entitlements.mac.plist` | Apple sandbox permissions (notarization support) | ✅ Works |
-
-### Core Modules
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `license.js` | Ed25519 signature verification module | ✅ Works |
-| `scripts/generate-activation.js` | CLI tool for generating activation codes | ✅ Works |
-| `create_stripe_prices.py` | PPP pricing script (one-time setup) | ✅ Works |
-
-### Landing Page
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `landing/index.html` | Marketing page + pricing section | ✅ Works |
-| `landing/remotion/src/Root.tsx` | Video trailer template (incomplete) | ⏸ Not ready |
-| `landing/demo.gif` | Product demo GIF | ✅ Present |
-
-### Documentation
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `docs/RUNBOOK.md` | Infrastructure setup guide | ✅ Written |
-| `docs/PITFALLS.md` | Verified bugs + fixes | ✅ Written |
-| `docs/DECISIONS.md` | ADR-style architecture decisions | ✅ Written |
-| `.env.example` | Environment variable template | ✅ Written |
-
-### Generated Artifacts
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `stripe-pricing-results.json` | 120 price points across 40 currencies | ✅ Generated |
-| `test-new-code.txt` | Test activation code | ✅ For testing only |
-| `test-activation-code.txt` | Original test code (deprecated) | ⏸ Deprecated |
-
-### Build Output
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `dist/Mac\ Closed\ Awake.app` | Electron app bundle | ⚠️ Run `npm run dist` |
-| `dist/mac-closed-awake-x.x.x.dmg` | Installer package | ⚠️ Run `npm run dist` |
-
-### Scripts & Utilities
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `scripts/update-cask.sh` | Homebrew Cask sync script | ⏸ Optional |
-| `scripts/filehelper-digest.sh` | Digest helper installation | ✅ Used internally |
-| `scripts/edge-watchdog.sh` | Edge browser monitoring | ⏸ Not used |
-
-### Configuration
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `.gitignore` | Git ignore rules (includes `.env`) | ✅ Critical |
-| `.env` | **SECRET**: Ed25519 private key | 🔒 Keep secret |
-| `electron-builder.yml` | App build configuration | ✅ Works |
+| Path | Purpose |
+|---|---|
+| `Sources/MCACore/Session.swift` | timer engine, persistence, battery guard |
+| `Sources/MCACore/Rules.swift` | per-bundle `taskpolicy` rules, 2 s tree re-walk |
+| `Sources/MCACore/Sampler.swift` | libproc footprint/CPU, SIGSTOP freeze |
+| `Sources/MCACore/ProcessModel.swift` | pid records, process labels, bundle identity |
+| `Sources/MCACore/Config.swift` | `config.json` schema, unknown-key preservation, trial |
+| `Sources/MCACore/Trial.swift` | three-calendar-month Pro trial math |
+| `Sources/MCACore/AgentDiscovery.swift` | agent harness/session/cwd discovery (core) |
+| `Sources/MCACore/AgentRules.swift` | session/project/harness rules (core) |
+| `Sources/MacClosedAwake/AppState.swift` | observable façade, timers, quit restore |
+| `Sources/MacClosedAwake/CoreTab.swift` | app-level Core table |
+| `Sources/MacClosedAwake/SettingsTab.swift` | licence, trial, helper, toggles |
+| `Sources/mca-helper/` | socket daemon |
+| `scripts/test.sh` | Swift Testing with the 2026 CLT workaround |
+| `scripts/build-app.sh` | release `.app`, helper bundled, ad-hoc signed |
+| `scripts/package-dmg.sh` | DMG + SHA-256 |
+| `scripts/set-stripe-links.py` | atomic live-link swap, refuses test links |
+| `landing/` | public site, 48 s film, poster, Core still |
+| `worker/` | optional Cloudflare Worker for Stripe key fulfillment |
+| `docs/NATIVE-2.0.md` | native rewrite rationale and limits |
+| `docs/agent-native-rules.md` | agent-native design (core shipped, UI pending) |
+| `docs/PITFALLS.md` | earned bugs/fixes; Electron-era entries marked historical |
+| `docs/DECISIONS.md` | ADRs; ADR-003/004/006 are Electron-era, ADR-006's Stripe path remains |
 
 ---
 
-## How to Run
-
-### Development Mode
+## Run, test, build, package
 
 ```bash
-cd ~/Projects/mac-closed-awake
-
-# Install dependencies (once)
-npm install
-
-# Start app
-npm start
+./scripts/test.sh          # 189 tests / 36 suites
+./scripts/build-app.sh     # build/MacClosedAwake.app
+./scripts/package-dmg.sh   # build/MacClosedAwake-<version>.dmg
+./scripts/install-dev.sh   # ~/Applications/MacClosedAwake Dev.app
 ```
 
-**Expected behavior:**
-- App launches in menu bar (top-right corner)
-- Right-click → check "Open MacClosedAwake" → modal window opens
-- Toggle switch enables wake mode
-- Status changes to "AWAKE"
-- Mac stays awake even with lid closed
+The release build signs the helper then the app, never `--deep`; both are
+ad-hoc (`flags=0x2(adhoc)`). The DMG is arm64 only.
 
-### Testing Activation Flow
-
-```bash
-# Generate new test code
-node scripts/generate-activation.js --email test@example.com --tier lifetime
-# Copy output: MCA-{base64}.{signature}
-
-# Verify independently
-node -e "require('./license').verifyActivationCode('YOUR_CODE_HERE')"
-# Expected: { valid: true, email: "test@example.com", tier: "lifetime" }
-
-# Paste into app modal → click Activate
-# Check config file after activation
-cat ~/Library/Application\ Support/mac-closed-awake/config.json
-# Should show: "isPro": true, "proEmail": "test@example.com"
-```
-
-### Building Production Release
-
-```bash
-cd ~/Projects/mac-closed-awake
-
-# Build DMG installer
-npm run dist
-
-# Output location
-ls -lh dist/*.dmg
-# Example: mac-closed-awake-0.9.1-darwin-x64.dmg (80MB)
-```
-
-**Test before release:**
-1. Download DMG on fresh macOS VM or clean user account
-2. Drag app to Applications folder
-3. Launch app (may trigger Gatekeeper first time — allow via Security settings)
-4. Test activation code flow end-to-end
-5. Confirm helper installs correctly
-
-### GitHub Desktop Distribution
-
-```bash
-# Create private repo (run once)
-gh repo create onezion12344/mac-closed-awake --private --push --source .
-
-# Tag release
-git tag v0.9.2
-git push origin v0.9.2
-
-# On release page, upload DMG file manually (GitHub Releases)
-```
+CI: `.github/workflows/native-build.yml` tests/packages on `v2.*` tags and
+manual dispatch and uploads the DMG artifact; it does **not** publish a GitHub
+release. Pages: `.github/workflows/pages.yml` deploys `landing/` from `master`
+with a 15 s artifact-settle delay.
 
 ---
 
-## Current Issues & TODO List
+## What is live
 
-### 🔴 P0 — Must Fix Before First Release
-
-| Issue | Impact | Fix Required |
-|-------|--------|--------------|
-| Test Stripe links active | Users pay but don't get product confirmation | Swap all `buy.stripe.com/test_*` URLs to production payment links (see [`main.js`](file:///Users/onezion12344/Projects/mac-closed-awake/main.js#L9), [`landing/index.html`](file:///Users/onezion12344/Projects/mac-closed-awake/landing/index.html#L1117)) |
-| Payment link documentation missing | Future devs won't know which link to swap | See RUNBOOK.md External Endpoints section |
-
-### 🟡 P1 — Should Fix Soon
-
-| Issue | Impact | Fix Required |
-|-------|--------|--------------|
-| Helper installation not documented | Users can't auto-start background service | Add `helper-install` npm script, update RUNBOOK.md |
-| No error handling for failed activations | User sees generic "Invalid activation code" | Add specific error messages (expired, wrong tier, malformed code) |
-| Landing page marketing copy thin | Low conversion rate potential | Add FAQ section, feature highlights, comparison table |
-
-### 🟢 P2 — Nice to Have
-
-| Issue | Impact | Fix Required |
-|-------|--------|--------------|
-| Video trailer incomplete | No visual demo for landing page | Finish Remotion animation in `landing/remotion/src/Root.tsx` |
-| No analytics/integration | Can't track activation success rate | Consider simple event tracking (PostHog self-hosted) |
-| Multi-language support missing | Only English UI | Add i18n scaffolding (zh-Hant, zh-Hans, ja, ko) |
-| No refund/dispute workflow | Customer support burden manual | Document Stripe dashboard dispute handling process |
+- Landing page, 48-second film, Core section, pricing/trial banner.
+- Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
+- Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
+  active trial as Pro for rules/Auto/the five-app limit; Settings shows days.
+- Agent-native **core** (`AgentDiscovery`/`AgentRules`) and 11 unit tests. The
+  Settings toggle and Core section are **not wired yet**; there is no
+  user-visible agent-native UI in 2.2.
+- 189 tests / 36 suites pass; release app builds.
 
 ---
 
-## What's Deployed
+## P0 — before calling the launch complete
 
-### Live Assets (Test Mode)
+1. **Live Stripe links.** The site still uses the three `buy.stripe.com/test_*`
+   URLs. Another session is creating the live Payment Links/worker; when its
+   handoff exists, run `scripts/set-stripe-links.py <monthly> <lifetime>
+   <updates>` and redeploy Pages. Do not publish test links as live.
+2. **Final film label.** The live 48 s film is SHA `a38fa95d…`; it still reads
+   “ChatGPT” on the 40–44 s lid-scene card. A source fix (`s7-payoff` →
+   “Codex”) and a re-render exist, but the render host was unreachable
+   (`Connection timed out during banner exchange`). When the host returns,
+   copy the new MP4, verify the 41 s frame + SHA, replace
+   `landing/product-video.mp4`, and redeploy. The poster at 15.5 s is unchanged.
+3. **Agent-native UI.** The core store is ready but not user-visible. Wire the
+   Settings toggle, AppState store/tick, and the Core “Agent sessions” section
+   per `docs/agent-native-rules.md`; then test the real libproc cwd reader
+   against live `claude`/`codex` sessions (unit tests use fakes).
 
-✅ **Stripe products created** — 3 SKUs (Lifetime $9, Monthly $1.29/mo, Updates $18)  
-✅ **120 price points generated** — Across 40 currencies via PPP multiplier  
-✅ **118 payment links created** — Some regions excluded due to Stripe restrictions  
-✅ **App distributed as DMG** — Built via electron-builder, drag-and-drop install  
+## P1 — should follow
 
-⚠️ **Test mode active** — All Stripe links currently in test mode (`buy.stripe.com/test_*`)  
-⚠️ **Private key stored locally** — `ED25519_PRIVATE_KEY` in `.env` file (NOT in production deployment yet)
+- Deploy the Stripe Worker for automatic key delivery (`scripts/deploy-worker.sh`),
+  or keep manual key minting and change the “Instant license key” copy.
+- Publish a `v2.2.0` GitHub release so the download button/bookmark points at
+  the current build (the latest release may lag the app version).
+- Add a Chinese-caption or 9:16 cut of the film.
+- Update `docs/PITFALLS.md` with any new native-era failures.
 
-### Hosting
+## P2 — nice to have
 
-- **Source code:** Local git repo (`~/Projects/mac-closed-awake`)
-- **Landing page:** Static HTML served locally (no hosting yet)
-- **Demo video:** Not deployed (incomplete)
-- **Documentation:** Local docs folder (README.md only public-facing)
-
-### Infrastructure
-
-| Component | Status | Location |
-|-----------|--------|----------|
-| Stripe Dashboard | ✅ Configured | stripe.com/dashboard/products |
-| Ed25519 Keys | ✅ Generated | `.env` file (local only) |
-| App Preferences | ✅ Auto-created | `~/Library/Application Support/mac-closed-awake/config.json` |
-| Helper Process | ✅ Installed | `/Library/LaunchDaemons/` (if `helper-install` run) |
+- Agent-native Auto (frontmost session Full/background Eco), MCP `mca_agent_rule`.
+- Per-subagent control; session-level CPU/memory display.
+- Refund/revocation runbook for Stripe.
 
 ---
 
-## Known Failures (What DOESN'T Work)
+## Known limits
 
-### ❌ Lifetime Limitations
+- **Eco is a QoS bias, not a core pin.** `taskpolicy -b` sets background QoS;
+  macOS has no cpuset. Full restores the OS default.
+- **Freeze does not free RAM.** SIGSTOP zeroes CPU; pages are reclaimed later.
+- **Core is bundle-keyed.** Bare binaries (`claude.exe`, `node`, `python3.13`)
+  appear in Memory & Heat but not in Core until the agent-native UI lands.
+- **Sleep assertions are read-only.** They belong to the process that took them.
+- **The DMG is arm64 only.**
+- **Nuclear was not exercised end to end**; its command construction/order are
+  unit-tested.
+- **Licence codes never expire**; `tier`/`ts` are not read by the app.
+- Ad-hoc signing resets notification permission; the ≤2 % warning silently
+  no-ops until it is re-granted.
 
-**Feature claimed:** "Forever mode" — unlimited sessions, never expires  
-**Reality:** Codes are permanent until deleted, but no expiry mechanism built-in  
-**Impact:** Low — aligns with user expectations, no false promises
+---
 
-### ❌ No Refund Workflow
+## Data paths
 
-**Problem:** If user wants refund, must handle manually via Stripe Dashboard  
-**Risk:** Disputes default to buyer unless merchant provides compelling evidence  
-**Mitigation:** Document refund policy in Stripe, consider 30-day money-back guarantee
+```
+~/Library/Application Support/mac-closed-awake/
+├── config.json          # shared with 1.12; trialStartedAt added
+├── core-rules.json
+├── core-applied.json
+├── frozen.json
+├── focus-shield.json
+├── vault/ + vault-manifest.json
+└── agent-rules.json     # when the agent-native UI ships
+```
 
-### ❌ No License Revocation
-
-**Problem:** Once activated, cannot remotely disable stolen/cracked license  
-**Trade-off:** Chose offline-first approach (user privacy, no server dependency)  
-**Mitigation:** Rotate Ed25519 keypair annually, invalidate old codes in documentation
-
-### ❌ Helper Installation Manual
-
-**Problem:** Users must manually run `npm run helper-install` to auto-start on boot  
-**Workaround:** Document in README, add GUI prompt during first launch
+`MCA_CONFIG_DIR` redirects all of them. The dev bundle shares the live data path
+on purpose; use the override for smoke tests.
 
 ---
 
 ## Contact
 
-**Owner:** OneZion ([@onezion12344](https://github.com/onezion12344))  
-**Slack/Telegram:** @onezion (workbuddy)  
-**WeChat:** onezion12344  
-**Email:** [Available via LinkedIn]
+**Owner:** OneZion ([@onezion12344](https://github.com/onezion12344))
+**Email:** available via LinkedIn
+**Repo:** https://github.com/onezion12344/mac-closed-awake
 
 ---
 
-## Appendix: Quick Commands Reference
-
-```bash
-# Dev workflows
-npm install           # Install dependencies
-npm start             # Launch app
-npm run dist          # Build DMG installer
-npm run helper-install # Register background service
-
-# Activation testing
-node scripts/generate-activation.js --email test@macclosed.awake --tier lifetime
-node -e "require('./license').verifyActivationCode('CODE_HERE')"
-cat ~/Library/Application\ Support/mac-closed-awake/config.json
-
-# Debugging
-killall "Mac Closed Awake" "Mac Closed Awake Helper"
-open console.app && tail -f /var/log/system.log | grep mac-closed
-
-# Git operations
-git add .
-git commit -m "feat: description"
-git push origin main
-
-# Stripe management
-open https://dashboard.stripe.com/products/prods_xxxx  # Your product URL
-open https://dashboard.stripe.com/payment_links         # Your payment links
-```
-
----
-
-*Handoff written: 2026-07-29. Version: 0.9.1 (Beta)*
+*Handoff written: 2026-12-04. Native 2.2.0.*

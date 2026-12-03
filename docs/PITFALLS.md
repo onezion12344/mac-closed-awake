@@ -1,5 +1,11 @@
 # MacClosedAwake Pitfalls Verified
 
+> **Historical note (2026-12-04):** entries written before 2026-11 describe the
+> Electron 1.12 app, which is frozen at tag `electron-1.12.0`. Native 2.0 is the
+> current app. Electron build commands and `main.js` paths below are history,
+> not current instructions. The libproc, taskpolicy, Focus Shield and native
+> helper findings remain current. See `docs/NATIVE-2.0.md` and `docs/RUNBOOK.md`.
+
 **Earned facts from development** — root cause + fix + verification method. These are what you learn when things go wrong and how to prevent recurrence.
 
 ---
