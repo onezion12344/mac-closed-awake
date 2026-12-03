@@ -21,6 +21,7 @@ public struct WindowBounds: Codable, Equatable {
 /// load/save cycle: an older or newer build may own a setting this version does
 /// not know about yet, and saving must not silently delete it.
 public struct AppConfig: Codable, Equatable {
+    public var agentNativeRules: Bool = false
     public var animationPolicy: String = "strict"
     public var batteryProtect: Bool = true
     public var forceSleep: Bool = false
@@ -47,6 +48,7 @@ public struct AppConfig: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
+        case agentNativeRules
         case animationPolicy, batteryProtect, forceSleep, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
@@ -55,6 +57,7 @@ public struct AppConfig: Codable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let known = try decoder.container(keyedBy: CodingKeys.self)
+        agentNativeRules = try known.decodeIfPresent(Bool.self, forKey: .agentNativeRules) ?? false
         animationPolicy = try known.decodeIfPresent(String.self, forKey: .animationPolicy) ?? "strict"
         batteryProtect = try known.decodeIfPresent(Bool.self, forKey: .batteryProtect) ?? true
         forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
@@ -84,6 +87,7 @@ public struct AppConfig: Codable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyCodingKey.self)
+        try c.encode(agentNativeRules, forKey: AnyCodingKey("agentNativeRules"))
         try c.encode(animationPolicy, forKey: AnyCodingKey("animationPolicy"))
         try c.encode(batteryProtect, forKey: AnyCodingKey("batteryProtect"))
         try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))

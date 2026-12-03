@@ -13,6 +13,7 @@ struct SettingsTab: View {
                 licenceCard
                 helperCard
                 windowCard
+                agentRulesCard
                 nuclearCard
                 aboutCard
             }
@@ -179,6 +180,45 @@ struct SettingsTab: View {
             }
             .toggleStyle(.switch)
             .tint(Theme.teal)
+        }
+    }
+
+    private var agentRulesCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "Agent-native rules (beta)")
+                Toggle(isOn: Binding(
+                    get: { state.config.agentNativeRules },
+                    set: { state.setAgentNativeRules($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Control Claude Code, Codex and OpenCode sessions")
+                            .font(Theme.label(12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Adds an Agent sessions section to Core. A rule targets one session, a project folder, or a whole harness. Beta: manual Eco/Full only.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(Theme.teal)
+                .disabled(!state.isPro)
+
+                if !state.isPro {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Theme.gold)
+                        Text("Agent-native rules are part of Pro.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                        Spacer()
+                        Button("Unlock Pro") { state.openUpgrade() }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
         }
     }
 

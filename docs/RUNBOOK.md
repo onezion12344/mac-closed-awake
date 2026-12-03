@@ -136,12 +136,16 @@ is true for a licence **or** an active trial. Settings shows the remaining
 days. The trial is local and offline; deleting `config.json` resets it, which
 is acceptable for this product (it is not a security boundary).
 
-### Agent-native rules (beta, core only)
+### Agent-native rules (beta)
 
-`AgentDiscovery.swift` and `AgentRules.swift` implement session/project/harness
-discovery and a second rule store. The UI toggle and Core section are not wired
-yet; `docs/agent-native-rules.md` is the design. Do not document it as shipped
-until the UI lands.
+Settings → **Agent-native rules (beta)** (Pro) adds an **Agent sessions** section
+to Core. A rule targets one session (memory only), a project folder, or a whole
+harness; project/harness rules persist to `agent-rules.json`. Eco/Full are the
+only modes in this slice; Auto and MCP are follow-ups. The store re-walks each
+session tree on the 2 s tick and restores Full when a rule is removed or the
+toggle is turned off. The live libproc cwd/process-table reader is compiled and
+unit-tested with fakes; it has not been exercised against a real harness
+session yet.
 
 ---
 

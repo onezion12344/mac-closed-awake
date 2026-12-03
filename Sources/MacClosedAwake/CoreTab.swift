@@ -115,6 +115,10 @@ struct CoreTab: View {
                     }
                 }
 
+                if state.config.agentNativeRules {
+                    AgentSessionsSection()
+                }
+
                 table
             }
             .padding(20)

@@ -95,9 +95,11 @@ with a 15 s artifact-settle delay.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
 - Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
   active trial as Pro for rules/Auto/the five-app limit; Settings shows days.
-- Agent-native **core** (`AgentDiscovery`/`AgentRules`) and 11 unit tests. The
-  Settings toggle and Core section are **not wired yet**; there is no
-  user-visible agent-native UI in 2.2.
+- Agent-native rules (beta): `AgentDiscovery`/`AgentRules` plus a Settings
+  toggle and Core “Agent sessions” section. Session/project/harness, manual
+  Eco/Full; project/harness persisted to `agent-rules.json`. 11 unit tests.
+  Auto/MCP are follow-ups; the live libproc cwd/process-table path is not yet
+  exercised against a real harness session.
 - 189 tests / 36 suites pass; release app builds.
 
 ---
@@ -114,10 +116,9 @@ with a 15 s artifact-settle delay.
    (`Connection timed out during banner exchange`). When the host returns,
    copy the new MP4, verify the 41 s frame + SHA, replace
    `landing/product-video.mp4`, and redeploy. The poster at 15.5 s is unchanged.
-3. **Agent-native UI.** The core store is ready but not user-visible. Wire the
-   Settings toggle, AppState store/tick, and the Core “Agent sessions” section
-   per `docs/agent-native-rules.md`; then test the real libproc cwd reader
-   against live `claude`/`codex` sessions (unit tests use fakes).
+3. **Verify agent-native live path.** The UI is wired and builds, but the
+   libproc cwd/process-table reader has only been unit-tested with fakes.
+   Exercise it against real `claude`/`codex` sessions, then remove the beta tag.
 
 ## P1 — should follow
 

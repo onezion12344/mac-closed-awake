@@ -345,6 +345,12 @@ public final class SessionStore {
         emit()
     }
 
+    public func setAgentNativeRules(_ enabled: Bool) {
+        config.agentNativeRules = enabled
+        saveConfig()
+        emit()
+    }
+
     public func setRestoreWindow(_ enabled: Bool) {
         config.restoreWindow = enabled
         saveConfig()

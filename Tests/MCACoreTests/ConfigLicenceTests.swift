@@ -20,6 +20,7 @@ struct AppConfigTests {
     func defaultsMatchContract() {
         let config = AppConfig()
 
+        #expect(config.agentNativeRules == false)
         #expect(config.animationPolicy == "strict")
         #expect(config.batteryProtect == true)
         #expect(config.forceSleep == false)
@@ -52,6 +53,7 @@ struct AppConfigTests {
         try withTemporaryDirectory { directory in
             let url = directory.appendingPathComponent("nested/config.json")
             var config = AppConfig()
+            config.agentNativeRules = true
             config.animationPolicy = "visible"
             config.batteryProtect = false
             config.forceSleep = true

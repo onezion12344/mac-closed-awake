@@ -445,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             await state.session.shutdown()
             _ = await state.sampler.thawAll()
             await state.rules.restoreAll()
+            await state.agentRules.restoreAll()
             await MainActor.run {
                 sender.reply(toApplicationShouldTerminate: true)
             }

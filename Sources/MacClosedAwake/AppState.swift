@@ -19,6 +19,7 @@ final class AppState: ObservableObject {
     // Core engines
     let session: SessionStore
     let rules: RulesStore
+    let agentRules: AgentRulesStore
     let sampler: Sampler
     let helper: HelperClient
     let installer: HelperInstaller
@@ -32,6 +33,7 @@ final class AppState: ObservableObject {
     @Published private(set) var config: AppConfig
     @Published private(set) var memory: SampleSnapshot?
     @Published private(set) var rulesState: RulesState
+    @Published private(set) var agentRulesState: AgentRulesState
     @Published private(set) var runningApps: [RunningApp] = []
     @Published private(set) var assertions: [SleepAssertion] = []
     @Published private(set) var assertionsUpdated: Date?
@@ -78,6 +80,7 @@ final class AppState: ObservableObject {
         let session = SessionStore(notifier: notifier)
         self.session = session
         self.rules = RulesStore()
+        self.agentRules = AgentRulesStore()
         self.sampler = Sampler()
         self.helper = HelperClient()
         self.installer = HelperInstaller()
@@ -90,6 +93,7 @@ final class AppState: ObservableObject {
         self.rulesState = rules.state(
             isPro: initialConfig.isPro || Trial.isActive(millis: initialConfig.trialStartedAt)
         )
+        self.agentRulesState = AgentRulesState(sessions: [], rules: [], isPro: false)
         self.thermalLevel = ThermalLevel(ProcessInfo.processInfo.thermalState)
         self.thermal = ThermalGuard(
             rules: rules,
@@ -407,6 +411,20 @@ final class AppState: ObservableObject {
         setConfig { $0.setRestoreWindow(enabled) }
     }
 
+    func setAgentNativeRules(_ enabled: Bool) {
+        guard config.agentNativeRules != enabled else { return }
+        setConfig { $0.setAgentNativeRules(enabled) }
+        if enabled {
+            Task { await rulesTick() }
+        } else {
+            Task {
+                await agentRules.restoreAll()
+                let reset = AgentRulesState(sessions: [], rules: [], isPro: isPro)
+                if reset != agentRulesState { agentRulesState = reset }
+            }
+        }
+    }
+
     func saveWindowBounds(_ bounds: WindowBounds?) {
         session.setWindowBounds(bounds)
         config = session.currentConfig
@@ -493,7 +511,13 @@ final class AppState: ObservableObject {
     }
 
     func rulesTickIfNeeded() async {
-        if rulesState.activeCount == 0 && rules.controlled.isEmpty { return }
+        // The agent section is enforced by the same 2 s watcher, so an enabled
+        // toggle must keep ticking even when no bundle rule is active. A store
+        // still holding pids after the toggle went off gets the restoring tick.
+        if rulesState.activeCount == 0 && rules.controlled.isEmpty
+            && !config.agentNativeRules && agentRules.controlled.isEmpty {
+            return
+        }
         await rulesTick()
     }
 
@@ -504,6 +528,24 @@ final class AppState: ObservableObject {
         let next = rules.state(isPro: isPro)
         if next != rulesState { rulesState = next }
         syncFocusWatcher()
+        await agentRulesTick()
+    }
+
+    /// The opt-in agent pass. Discovery walks the whole process table, so it
+    /// only runs while the toggle is on; turning it off promotes everything
+    /// the store was holding and clears the published rows.
+    private func agentRulesTick() async {
+        guard config.agentNativeRules else {
+            if !agentRulesState.sessions.isEmpty || !agentRules.controlled.isEmpty {
+                await agentRules.restoreAll()
+                let reset = AgentRulesState(sessions: [], rules: [], isPro: isPro)
+                if reset != agentRulesState { agentRulesState = reset }
+            }
+            return
+        }
+        await agentRules.tick()
+        let next = agentRules.state(isPro: isPro)
+        if next != agentRulesState { agentRulesState = next }
     }
 
     func setRule(bundleId: String, name: String, mode: RuleMode, pids: [pid_t]? = nil) async {
@@ -548,6 +590,50 @@ final class AppState: ObservableObject {
         refreshConfig()
         await rulesTick()
         await refreshMemory()
+    }
+
+    // MARK: - Agent-native rules
+
+    func setAgentRule(target: AgentRuleTarget, mode: RuleMode) async {
+        guard !busy.contains("agentRules") else { return }
+        busy.insert("agentRules")
+        defer { busy.remove("agentRules") }
+        let result = await agentRules.set(target: target, mode: mode, isPro: isPro)
+        switch result {
+        case .ok:
+            banner = nil
+        case .pro:
+            banner = Banner(
+                text: "Agent-native rules are a Pro feature. Free keeps manual Eco and Full for apps only.",
+                tone: .warning
+            )
+        case .limit(let limit):
+            banner = Banner(
+                text: "Free is limited to \(limit) active rules. Set another rule to Full or unlock Pro.",
+                tone: .warning
+            )
+        case .invalid:
+            banner = Banner(
+                text: agentRules.lastError ?? "Could not save that agent rule.",
+                tone: .error
+            )
+        }
+        let next = agentRules.state(isPro: isPro)
+        if next != agentRulesState { agentRulesState = next }
+    }
+
+    func clearAgentRule(target: AgentRuleTarget) async {
+        guard !busy.contains("agentRules") else { return }
+        busy.insert("agentRules")
+        defer { busy.remove("agentRules") }
+        if !(await agentRules.remove(target: target)) {
+            banner = Banner(
+                text: agentRules.lastError ?? "Could not remove that agent rule.",
+                tone: .error
+            )
+        }
+        let next = agentRules.state(isPro: isPro)
+        if next != agentRulesState { agentRulesState = next }
     }
 
     // MARK: - Focus
@@ -825,6 +911,7 @@ final class AppState: ObservableObject {
         )
         _ = await sampler.thawAll()
         await rules.restoreAll()
+        await agentRules.restoreAll()
         await session.stop(reason: "nuclear")
 
         let apps = NSWorkspace.shared.runningApplications.filter {
