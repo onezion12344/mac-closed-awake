@@ -69,7 +69,7 @@
    RESET & BASE
    ═══════════════════════════════════════════════ */
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: hidden; }
 
 body {
   font-family: var(--font-display);
@@ -87,6 +87,7 @@ body.lang-zh, html.lang-zh body, html.lang-zh h1, html.lang-zh h2, html.lang-zh 
 /* Particle canvas — full-bleed background */
 #starfield {
   position: fixed; inset: 0;
+  width: 100%; height: 100%;
   z-index: 0;
   pointer-events: none;
 }
@@ -860,7 +861,9 @@ footer a:hover { text-decoration: underline; }
   .cta-row .btn { width: 100%; justify-content: center; }
   .ticker { font-size: 10px; letter-spacing: 2px; }
   .feature-grid { grid-template-columns: 1fr; }
-  .install-grid { grid-template-columns: 1fr; }
+  .install-grid { grid-template-columns: minmax(0, 1fr); }
+  .install-card, .code-wrap { min-width: 0; }
+  .code-block { overflow-x: auto; max-width: 100%; }
   .code-block { font-size: 11px; padding: 12px 14px; }
   .copy-btn { font-size: 10px; padding: 3px 8px; }
   .terminal-helper { padding: 18px 16px; }
@@ -877,6 +880,329 @@ footer a:hover { text-decoration: underline; }
   html { scroll-behavior: auto; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* ═══════════════════════════════════════════════
+   2.2 REFRESH — video-first hero, Core spotlight, bento pricing
+   ═══════════════════════════════════════════════ */
+section[id], header[id] { scroll-margin-top: 76px; }
+
+.hero--video {
+  display: block;
+  padding: 64px 0 54px;
+  text-align: center;
+}
+.hero-copy--center { max-width: 900px; margin: 0 auto; }
+.hero-copy--center .hero-kicker { justify-content: center; }
+.hero-copy--center h1 {
+  font-size: clamp(46px, 7.4vw, 88px);
+  letter-spacing: -3.5px;
+  margin-bottom: 22px;
+}
+.hero-sub--center {
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 680px;
+  font-size: 18px;
+}
+.cta-row--center { justify-content: center; }
+.btn-ghost-gold { border-color: rgba(240,192,74,0.45); color: var(--gold); }
+.btn-ghost-gold:hover { border-color: var(--gold); background: rgba(240,192,74,0.07); }
+
+.hero-video-card {
+  max-width: 1080px;
+  margin: 38px auto 0;
+  padding: 1px;
+  border-radius: 26px;
+  background: linear-gradient(180deg, rgba(240,192,74,0.35), rgba(30,48,80,0.55) 42%, rgba(30,48,80,0.35));
+  box-shadow: 0 44px 120px rgba(0,0,0,0.55), 0 0 100px rgba(240,192,74,0.07);
+  text-align: left;
+  overflow: hidden;
+}
+.video-chrome {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(9,20,34,0.96);
+  border-bottom: 1px solid rgba(30,48,80,0.7);
+}
+.video-chrome .traffic { display: flex; gap: 6px; flex: none; }
+.video-chrome .traffic i {
+  width: 9px; height: 9px; border-radius: 50%; display: block;
+  background: #ff5f57;
+}
+.video-chrome .traffic i:nth-child(2) { background: #febc2e; }
+.video-chrome .traffic i:nth-child(3) { background: #28c840; }
+.video-chrome-title {
+  margin: 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 1.4px; text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.video-chrome-badge {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 1.2px;
+  color: var(--gold);
+  border: 1px solid rgba(240,192,74,0.35);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+.video-frame { background: #091422; }
+.video-frame video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #091422;
+}
+.hero-video-meta {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 30px;
+  padding: 12px 18px;
+  background: rgba(13,27,42,0.96);
+  border-top: 1px solid rgba(30,48,80,0.7);
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 1.6px; text-transform: uppercase;
+  color: var(--muted);
+}
+.hero-video-meta b { color: var(--cream); font-weight: 600; }
+
+/* Core control spotlight */
+.core-section { padding-top: 84px; }
+.core-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 64px;
+  align-items: center;
+}
+.core-copy .section-sub { margin-bottom: 28px; }
+.core-points { display: flex; flex-direction: column; gap: 12px; margin-bottom: 22px; }
+.core-point {
+  display: flex; align-items: flex-start; gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(19,35,58,0.55);
+  transition: border-color 0.25s, background 0.25s;
+}
+.core-point:hover { border-color: var(--border-glow); background: rgba(22,34,54,0.8); }
+.core-point-tag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 1.2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--teal-bright);
+  color: var(--bg);
+}
+.core-point-tag--gold { background: var(--gold); }
+.core-point-tag--outline { background: transparent; border: 1px solid var(--teal-bright); color: var(--teal-bright); }
+.core-point b { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.core-point p { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.core-honest {
+  margin-top: 4px;
+  padding-left: 14px;
+  border-left: 2px solid var(--orange);
+  color: var(--orange);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: 0.2px;
+}
+.core-visual { position: relative; }
+.core-shot-wrap {
+  padding: 8px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: #101f33;
+  box-shadow: 0 30px 90px rgba(0,0,0,0.45), 0 0 80px rgba(74,173,173,0.05);
+}
+.core-shot-wrap img { display: block; width: 100%; height: auto; border-radius: 13px; }
+.core-pills {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 14px;
+}
+.core-pills span {
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 1.2px; text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: rgba(13,27,42,0.6);
+}
+.core-pills b { color: var(--teal-bright); }
+.core-pills span:nth-child(2) b { color: var(--gold); }
+.core-demo {
+  margin-top: 64px;
+  max-width: 900px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Core feature card, promoted to the top of the grid */
+.feature-wide { grid-column: span 2; }
+.feature-accent {
+  border-color: rgba(240,192,74,0.32);
+  background:
+    radial-gradient(600px 260px at 12% 0%, rgba(240,192,74,0.10), rgba(240,192,74,0) 62%),
+    var(--card);
+}
+.feature-card-split {
+  display: grid;
+  grid-template-columns: 1.12fr 0.88fr;
+  gap: 26px;
+  align-items: center;
+}
+.mini-core-panel {
+  background: rgba(9,20,34,0.78);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+.mini-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(30,48,80,0.55);
+  font-size: 12px; color: var(--cream);
+}
+.mini-row:last-of-type { border-bottom: 0; }
+.mini-pill {
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 0.8px;
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.mini-eco { background: var(--teal-bright); color: var(--bg); }
+.mini-full { background: var(--gold); color: var(--bg); }
+.mini-auto { border: 1px solid var(--teal-bright); color: var(--teal-bright); }
+.mini-cores { display: flex; gap: 4px; margin-top: 12px; }
+.mini-cores i {
+  flex: 1; height: 9px; border-radius: 3px;
+  background: rgba(240,192,74,0.82);
+}
+.mini-cores i:nth-child(n+9) { background: rgba(74,173,173,0.82); }
+.mini-legend {
+  display: flex; justify-content: space-between;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px; letter-spacing: 1px;
+  color: var(--muted-dim);
+}
+
+/* Pricing */
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  max-width: 980px;
+  margin: 42px auto 0;
+  align-items: stretch;
+}
+.price-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 30px 26px 26px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--card);
+  transition: transform 0.3s, border-color 0.3s, box-shadow 0.3s;
+}
+.price-card:hover { transform: translateY(-4px); border-color: var(--border-glow); box-shadow: var(--shadow-card); }
+.price-card--featured {
+  border-color: var(--gold);
+  background:
+    linear-gradient(180deg, rgba(240,192,74,0.10), rgba(240,192,74,0) 44%),
+    var(--card);
+  box-shadow: 0 24px 80px rgba(240,192,74,0.10);
+}
+.price-badge {
+  position: absolute;
+  top: -12px; left: 50%; transform: translateX(-50%);
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--gradient-warm);
+  color: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 1.4px;
+  white-space: nowrap;
+}
+.price-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 2px; text-transform: uppercase;
+  color: var(--teal-bright);
+  margin-bottom: 8px;
+}
+.price-kicker--gold { color: var(--gold); }
+.price-kicker--orange { color: var(--orange); }
+.price-name { font-size: 21px; font-weight: 700; margin-bottom: 14px; }
+.price-amount {
+  font-size: 52px; font-weight: 700;
+  line-height: 1; letter-spacing: -2px;
+  color: var(--teal-bright);
+}
+.price-amount--gold { color: var(--gold); }
+.price-amount--orange { color: var(--orange); }
+.price-period { margin-top: 4px; margin-bottom: 22px; font-size: 13px; color: var(--muted); }
+.price-list { list-style: none; margin: 0 0 26px; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.price-list li { position: relative; padding-left: 22px; font-size: 13px; color: var(--cream-dim); line-height: 1.5; }
+.price-list li::before {
+  content: '✓';
+  position: absolute; left: 0; top: 0;
+  color: var(--teal-bright);
+  font-weight: 700;
+}
+.price-cta { margin-top: auto; width: 100%; justify-content: center; }
+.pricing-note {
+  margin-top: 22px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 1.4px; text-transform: uppercase;
+  color: var(--muted-dim);
+}
+
+@media (max-width: 900px) {
+  .hero--video { padding: 48px 0 40px; }
+  .hero-video-card { margin-top: 28px; }
+  .core-grid { grid-template-columns: 1fr; gap: 36px; }
+  .core-visual { order: -1; }
+  .pricing-grid { grid-template-columns: 1fr; max-width: 460px; }
+  .feature-card-split { grid-template-columns: 1fr; }
+  .feature-wide { grid-column: span 2; }
+  .video-chrome-title { display: none; }
+}
+@media (max-width: 600px) {
+  nav { padding: 10px 16px; }
+  .nav-links a.hide-mobile { display: none; }
+  .nav-links { gap: 8px; }
+  .nav-brand span { font-size: 14px; max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-brand img { width: 28px; height: 28px; }
+  .nav-links a { font-size: 9px; letter-spacing: 0.8px; }
+  .lang-toggle { flex: none; white-space: nowrap; }
+  .hero-copy--center h1 { letter-spacing: -2px; }
+  .hero-video-meta { gap: 12px; font-size: 9px; }
+  .hero-video-meta span:nth-child(2) { display: none; }
+  .feature-wide { grid-column: span 1; }
+  .core-demo { margin-top: 40px; }
+  .price-card { padding: 26px 22px 22px; }
+}
+
 </style>
 </head>
 <body>
@@ -893,11 +1219,12 @@ footer a:hover { text-decoration: underline; }
     <span>MacClosedAwake</span>
   </a>
   <div class="nav-links">
-    <a href="#features" data-i18n="nav.features">Features</a>
+    <a href="#features" class="hide-mobile" data-i18n="nav.features">Features</a>
+    <a href="#core" class="hide-mobile" data-i18n="nav.core">Core</a>
     <a href="#comparison" class="hide-sm" data-i18n="nav.why">Why Us</a>
     <a href="#pricing" data-i18n="nav.pricing">Pricing</a>
-    <a href="#install" data-i18n="nav.install">Install</a>
-    <a href="#video" class="hide-sm" data-i18n="nav.video">Video</a>
+    <a href="#install" class="hide-mobile" data-i18n="nav.install">Install</a>
+    <a href="#video" class="hide-sm" data-i18n="nav.video">Film</a>
     <button class="lang-toggle" id="langToggle" aria-label="Switch language">
       <span class="active" data-lang="en">EN</span>
       <span class="sep">/</span>
@@ -909,54 +1236,52 @@ footer a:hover { text-decoration: underline; }
   </div>
 </nav>
 
-<!-- ═══ TICKER BANDS ═══ -->
-<div class="ticker ticker-gold" aria-hidden="true">
-  <div class="ticker-track">
-    <span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span>
-  </div>
-</div>
-<div class="ticker ticker-orange ticker-reverse" aria-hidden="true">
-  <div class="ticker-track">
-    <span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span><span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span><span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span><span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span><span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span><span data-i18n="ticker.lid">LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY</span>
-  </div>
-</div>
-<div class="ticker ticker-cream" aria-hidden="true">
-  <div class="ticker-track">
-    <span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span><span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span><span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span><span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span><span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span><span data-i18n="ticker.brew">BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED</span>
-  </div>
-</div>
-
 <!-- ═══ HERO ═══ -->
-<header class="hero container">
-  <div>
-    <div class="hero-kicker reveal" data-i18n="hero.kicker">macOS Menu Bar Utility</div>
+<header class="hero hero--video container" id="video">
+  <div class="hero-copy hero-copy--center">
+    <div class="hero-kicker reveal" data-i18n="hero.kicker">Built for the agent era</div>
     <h1 class="reveal reveal-delay-1"><span data-i18n="hero.title1">Close the lid.</span><br><span class="gradient-text" data-i18n="hero.title2">Stay awake.</span><span class="cursor-blink" aria-hidden="true"></span></h1>
-    <p class="hero-sub reveal reveal-delay-2" data-i18n="hero.sub">The yellow sheep keeps your Mac running with the lid shut — builds keep compiling, deploys keep shipping, and your vibe coding session never dies.</p>
-    <div class="cta-row reveal reveal-delay-3">
+    <p class="hero-sub hero-sub--center reveal reveal-delay-2" data-i18n="hero.sub">Run Claude, Codex, and every build at once. Keep the Mac awake with the lid shut — and keep the scheduler on your side.</p>
+    <div class="cta-row cta-row--center reveal reveal-delay-3">
       <a href="https://github.com/onezion12344/mac-closed-awake/releases/latest" class="btn btn-primary">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span data-i18n="hero.download">Download for macOS</span>
       </a>
       <a href="#install" class="btn btn-ghost">$ brew install</a>
-      <a href="#pricing" class="btn btn-ghost" style="border-color:var(--gold);color:var(--gold)" data-i18n="hero.buy">Buy Pro — $9</a>
+      <a href="#pricing" class="btn btn-ghost btn-ghost-gold" data-i18n="hero.buy">Buy Pro — $9</a>
     </div>
     <a href="https://github.com/onezion12344/mac-closed-awake" target="_blank" rel="noopener" class="open-source-badge reveal reveal-delay-4">
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       <span data-i18n="hero.opensource">Source-available · Noncommercial</span>
     </a>
   </div>
 
-  <div class="hero-card reveal reveal-delay-2">
-    <div class="hero-card-inner">
-      <img src="assets/mascot-hero.png" alt="Felt yellow sheep hugging a closed, glowing MacBook" width="800" height="800">
-      <div class="hero-card-label" data-i18n="hero.cardLabel">Yellow Sheep · Keep Awake</div>
+  <div class="hero-video-card reveal reveal-delay-3">
+    <div class="video-chrome">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="video-chrome-title">MacClosedAwake 2.2 — Eight agents. One Mac.</span>
+      <span class="video-chrome-badge" data-i18n="hero.filmBadge">LAUNCH FILM · 0:48</span>
     </div>
-    <div class="hero-card-footer">
-      <span class="status-live"><span class="dot"></span><span data-i18n="hero.sleepDisabled">Sleep Disabled</span></span>
-      <span data-i18n="hero.forever">∞ Forever Mode</span>
+    <div class="video-frame">
+      <video controls preload="metadata" poster="assets/promo-poster.jpg" playsinline>
+        <source src="product-video.mp4" type="video/mp4">
+        <span data-i18n="video.noSupport">Your browser doesn't support video — <a href="product-video.mp4">download it</a>.</span>
+      </video>
+    </div>
+    <div class="hero-video-meta">
+      <span><b>48s</b> <span data-i18n="hero.meta1">launch film</span></span>
+      <span><b>Claude + Codex</b> <span data-i18n="hero.meta2">scheduler demo</span></span>
+      <span><b>1920×1080</b> <span data-i18n="hero.meta3">30 fps</span></span>
     </div>
   </div>
 </header>
+
+<!-- one marquee, after the film -->
+<div class="ticker ticker-gold" aria-hidden="true">
+  <div class="ticker-track">
+    <span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span><span data-i18n="ticker.build">ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE</span>
+  </div>
+</div>
 
 <!-- ═══ FEATURES ═══ -->
 <section id="features">
@@ -966,6 +1291,23 @@ footer a:hover { text-decoration: underline; }
     <p class="section-sub reveal reveal-delay-2" data-i18n="features.sub">One privileged helper, zero fuss. The only method that truly prevents sleep on Apple Silicon Macs — even with the lid closed.</p>
 
     <div class="feature-grid">
+      <div class="feature-card feature-wide feature-accent reveal">
+        <div class="feature-card-split">
+          <div>
+            <div class="feature-icon icon-gold">⚙️</div>
+            <div class="feature-kicker" data-i18n="features.scheduler">Scheduler</div>
+            <h3 data-i18n="features.coreControlTitle">Core Control</h3>
+            <p data-i18n="features.coreControlBody">Steer each app toward the efficiency cores. Claude Code and Codex get a rule that follows their whole process tree — Eco is a scheduler bias, not a hard pin.</p>
+          </div>
+          <div class="mini-core-panel" aria-hidden="true">
+            <div class="mini-row"><span>Claude</span><i class="mini-pill mini-eco">Eco</i></div>
+            <div class="mini-row"><span>Codex</span><i class="mini-pill mini-full">Full</i></div>
+            <div class="mini-row"><span>VS Code</span><i class="mini-pill mini-auto">Auto</i></div>
+            <div class="mini-cores"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="mini-legend"><span>8P</span><span>4E</span></div>
+          </div>
+        </div>
+      </div>
       <div class="feature-card reveal">
         <div class="feature-icon icon-gold">🛡️</div>
         <div class="feature-kicker" data-i18n="features.focus">Focus</div>
@@ -990,19 +1332,17 @@ footer a:hover { text-decoration: underline; }
         <h3 data-i18n="features.autoRestoreTitle">Auto-Restore</h3>
         <p data-i18n="features.autoRestoreBody">Set a timer, forget about it. Sleep automatically re-enables when time's up.</p>
       </div>
-      <div class="feature-card has-mascot reveal reveal-delay-3">
+      <div class="feature-card reveal reveal-delay-3">
         <div class="feature-icon icon-gold">🔐</div>
         <div class="feature-kicker" data-i18n="features.setup">Setup</div>
         <h3 data-i18n="features.noPasswordTitle">No Password Prompts</h3>
         <p data-i18n="features.noPasswordBody">Install the helper once. Done forever. No "enter your password" every time.</p>
-        <img class="feature-mascot" src="assets/mascot-celebrate.png" alt="Yellow sheep celebrating" loading="lazy" width="800" height="800">
       </div>
-      <div class="feature-card has-mascot reveal reveal-delay-4">
+      <div class="feature-card reveal reveal-delay-4">
         <div class="feature-icon icon-orange">🌙</div>
         <div class="feature-kicker" data-i18n="features.overnight">Overnight</div>
         <h3 data-i18n="features.longSessionsTitle">Built for Long Sessions</h3>
         <p data-i18n="features.longSessionsBody">Claude Code, Xcode builds, LLM fine-tuning, giant downloads — close the lid, grab coffee, nothing dies.</p>
-        <img class="feature-mascot" src="assets/mascot-awake.png" alt="Yellow sheep with coffee at night" loading="lazy" width="800" height="800">
       </div>
       <div class="feature-card reveal reveal-delay-5">
         <div class="feature-icon icon-teal">⏱️</div>
@@ -1034,12 +1374,7 @@ footer a:hover { text-decoration: underline; }
         <h3 data-i18n="features.memoryTitle">Freeze a Runaway App</h3>
         <p data-i18n="features.memoryBody">Every app's real memory footprint, sorted. Hit Pause to freeze it with SIGSTOP — CPU drops to zero instantly, and it resumes mid-operation with no data loss.</p>
       </div>
-      <div class="feature-card reveal">
-        <div class="feature-icon icon-orange">⚙️</div>
-        <div class="feature-kicker" data-i18n="features.scheduler">Scheduler</div>
-        <h3 data-i18n="features.coreControlTitle">Core Control</h3>
-        <p data-i18n="features.coreControlBody">Steer each app toward the efficiency cores. Background builds stay cooler while the app you're using keeps the P-cores — Eco is a scheduler bias, not a hard pin.</p>
-      </div>
+      
       <div class="feature-card reveal">
         <div class="feature-icon icon-teal">🧹</div>
         <div class="feature-kicker" data-i18n="features.disk">Storage</div>
@@ -1051,6 +1386,67 @@ footer a:hover { text-decoration: underline; }
         <div class="feature-kicker" data-i18n="features.access">Access</div>
         <h3 data-i18n="features.accessTitle">Always in Reach</h3>
         <p data-i18n="features.accessBody">Dashboard on launch, a menu bar popover for quick presets, and a Dock icon to reopen. Closing the window keeps the app running.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ CORE CONTROL ═══ -->
+<section id="core" class="core-section">
+  <div class="container">
+    <div class="core-grid">
+      <div class="core-copy">
+        <div class="kicker kicker-teal reveal" data-i18n="core.kicker">Scheduler</div>
+        <h2 class="reveal reveal-delay-1"><span data-i18n="core.title1">Your agents are processes.</span><br><span class="gradient-text" data-i18n="core.title2">The app is the handle.</span></h2>
+        <p class="section-sub reveal reveal-delay-2" data-i18n="core.sub">Claude Code spawns node, ripgrep and tsserver. Codex spawns its own tree. macOS schedules them all the same. MacClosedAwake gives each app a rule — and the rule follows every helper it spawns.</p>
+
+        <div class="core-points">
+          <div class="core-point reveal">
+            <span class="core-point-tag">ECO</span>
+            <div>
+              <b data-i18n="core.ecoTitle">Background QoS</b>
+              <p data-i18n="core.ecoBody">taskpolicy -b biases the app and its children to the efficiency cores. The fan stays quiet.</p>
+            </div>
+          </div>
+          <div class="core-point reveal reveal-delay-1">
+            <span class="core-point-tag core-point-tag--gold">FULL</span>
+            <div>
+              <b data-i18n="core.fullTitle">OS default</b>
+              <p data-i18n="core.fullBody">taskpolicy -B restores the default. Not demoted — the scheduler decides.</p>
+            </div>
+          </div>
+          <div class="core-point reveal reveal-delay-2">
+            <span class="core-point-tag core-point-tag--outline">AUTO</span>
+            <div>
+              <b data-i18n="core.autoTitle">Follows the front app</b>
+              <p data-i18n="core.autoBody">Front → Full, background → Eco. Pro. Manual rules are free for five apps.</p>
+            </div>
+          </div>
+        </div>
+
+        <p class="core-honest reveal" data-i18n="core.honest">macOS has no cpuset. Eco is a scheduler bias, not a hard pin.</p>
+      </div>
+
+      <div class="core-visual">
+        <div class="core-shot-wrap reveal">
+          <img src="assets/core-tab.png" alt="MacClosedAwake Core tab: Claude on Eco, Codex on Full, VS Code on Auto" loading="lazy" width="1180" height="984">
+        </div>
+        <div class="core-pills reveal reveal-delay-1">
+          <span><b>ECO</b> <span data-i18n="core.pillEco">background QoS</span></span>
+          <span><b>FULL</b> <span data-i18n="core.pillFull">OS default</span></span>
+          <span><b>AUTO</b> <span data-i18n="core.pillAuto">front app</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="demo-strip core-demo">
+      <div class="gif-card reveal">
+        <img src="demo.gif" alt="MacClosedAwake app demo" loading="lazy" width="400" height="600">
+      </div>
+      <div class="demo-copy reveal reveal-delay-1">
+        <div class="kicker kicker-gold" data-i18n="video.seeIt">See it in action</div>
+        <h3 data-i18n="video.demoTitle">One click. Lid down. Still running.</h3>
+        <p data-i18n="video.demoBody">Pick a preset or go forever. The menu bar timer counts down while your Mac ignores every lid close. When time's up, sleep comes back on its own — no cleanup, no forgotten <code class="inline-code">pmset</code> flags.</p>
       </div>
     </div>
   </div>
@@ -1251,88 +1647,55 @@ npm install &amp;&amp; npm start</code>
 </section>
 
 <!-- ═══ PRICING ═══ -->
-<section id="pricing" class="container" style="padding:80px 20px;">
-  <!-- TODO: swap to production Stripe links before launch -->
-  <h2 class="section-title reveal" data-i18n="pricing.title">Simple Pricing</h2>
-  <p class="section-sub reveal reveal-delay-1" data-i18n="pricing.sub">One app. Pick the plan that works for you.</p>
-
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px;max-width:900px;margin:40px auto 0;">
-
-    <!-- Monthly card -->
-    <div class="reveal reveal-delay-1" style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:32px;text-align:center;">
-      <div style="font-size:12px;text-transform:uppercase;letter-spacing:2px;color:var(--teal);font-family:var(--font-mono);margin-bottom:8px;" data-i18n="pricing.subscription">Subscription</div>
-      <h3 style="font-family:var(--font-display);color:var(--cream);font-size:22px;margin:0 0 16px;" data-i18n="pricing.monthly">Monthly</h3>
-      <div style="font-family:var(--font-display);font-size:48px;font-weight:700;color:var(--teal);">$1.29</div>
-      <div style="color:var(--cream-dim);font-size:14px;margin-bottom:24px;" data-i18n="pricing.perMonth">/month</div>
-      <ul style="text-align:left;list-style:none;padding:0;margin:0 0 28px;font-size:14px;color:var(--cream-dim);">
-        <li style="padding:6px 0;" data-i18n="pricing.unlimitedSessions">✓ Unlimited sessions</li>
-        <li style="padding:6px 0;" data-i18n="pricing.foreverMode">✓ Forever mode</li>
-        <li style="padding:6px 0;" data-i18n="pricing.cancelAnytime">✓ Cancel anytime</li>
-      </ul>
-      <!-- ⚠️ PRODUCTION WARNING: These are TEST Stripe links -->
-      <!-- Before shipping: replace all buy.stripe.com/test_* URLs with production links -->
-      <!-- TODO: Replace Monthly subscription link -->
-      <a href="https://buy.stripe.com/test_dRmfZbgxG4lAdDEePW4ko1K" target="_blank" class="btn btn-ghost" style="width:100%;border-color:var(--teal);color:var(--teal);justify-content:center;" data-i18n="pricing.subscribe">Subscribe</a>
-    </div>
-
-    <!-- Lifetime card (featured, gold border) -->
-    <div class="reveal reveal-delay-2" style="background:var(--surface);border:2px solid var(--gold);border-radius:16px;padding:32px;text-align:center;position:relative;">
-      <div style="position:absolute;top:-12px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,var(--gold),var(--orange));color:#0d1b2a;font-size:11px;font-weight:700;padding:4px 14px;border-radius:20px;font-family:var(--font-mono);letter-spacing:1px;" data-i18n="pricing.bestValue">BEST VALUE</div>
-      <div style="font-size:12px;text-transform:uppercase;letter-spacing:2px;color:var(--gold);font-family:var(--font-mono);margin-bottom:8px;" data-i18n="pricing.oneTime">One-time</div>
-      <h3 style="font-family:var(--font-display);color:var(--cream);font-size:22px;margin:0 0 16px;" data-i18n="pricing.lifetime">Lifetime</h3>
-      <div style="font-family:var(--font-display);font-size:48px;font-weight:700;color:var(--gold);">$9</div>
-      <div style="color:var(--cream-dim);font-size:14px;margin-bottom:24px;" data-i18n="pricing.payOnce">pay once, use forever</div>
-      <ul style="text-align:left;list-style:none;padding:0;margin:0 0 28px;font-size:14px;color:var(--cream-dim);">
-        <li style="padding:6px 0;" data-i18n="pricing.unlimitedSessions">✓ Unlimited sessions</li>
-        <li style="padding:6px 0;" data-i18n="pricing.foreverMode">✓ Forever mode</li>
-        <li style="padding:6px 0;" data-i18n="pricing.allUpdates">✓ All future updates</li>
-      </ul>
-      <!-- TODO: Replace Lifetime purchase link -->
-      <a href="https://buy.stripe.com/test_eVqaER2GQdWaars23a4ko0s" target="_blank" class="btn btn-primary" style="width:100%;justify-content:center;" data-i18n="pricing.buyLifetime">Buy Lifetime</a>
-    </div>
-
-    <!-- Updates Pack card -->
-    <div class="reveal reveal-delay-3" style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:32px;text-align:center;">
-      <div style="font-size:12px;text-transform:uppercase;letter-spacing:2px;color:var(--orange);font-family:var(--font-mono);margin-bottom:8px;" data-i18n="pricing.oneTime">One-time</div>
-      <h3 style="font-family:var(--font-display);color:var(--cream);font-size:22px;margin:0 0 16px;" data-i18n="pricing.updatesPack">Updates Pack</h3>
-      <div style="font-family:var(--font-display);font-size:48px;font-weight:700;color:var(--orange);">$18</div>
-      <div style="color:var(--cream-dim);font-size:14px;margin-bottom:24px;" data-i18n="pricing.updatesLifetime">lifetime of updates</div>
-      <ul style="text-align:left;list-style:none;padding:0;margin:0 0 28px;font-size:14px;color:var(--cream-dim);">
-        <li style="padding:6px 0;" data-i18n="pricing.currentFeatures">✓ All current features</li>
-        <li style="padding:6px 0;" data-i18n="pricing.priorityUpdates">✓ Priority updates</li>
-        <li style="padding:6px 0;" data-i18n="pricing.earlyAccess">✓ Early access to new features</li>
-      </ul>
-      <!-- TODO: Replace Updates purchase link -->
-      <a href="https://buy.stripe.com/test_14A28l95e9FUbvw7nu4ko16" target="_blank" class="btn btn-ghost" style="width:100%;border-color:var(--orange);color:var(--orange);justify-content:center;" data-i18n="pricing.getUpdates">Get Updates</a>
-    </div>
-
-  </div>
-</section>
-
-<!-- ═══ VIDEO ═══ -->
-<section id="video">
+<section id="pricing">
   <div class="container">
-    <div class="kicker kicker-teal reveal" data-i18n="video.kicker">Product Video</div>
-    <h2 class="reveal reveal-delay-1" data-i18n="video.title">Watch the sheep at work</h2>
-    <p class="section-sub reveal reveal-delay-2" data-i18n="video.sub">60 seconds of lid-closing, build-surviving, sleep-defying action.</p>
+    <div class="kicker kicker-gold reveal" data-i18n="pricing.kicker">Pricing</div>
+    <h2 class="reveal reveal-delay-1" data-i18n="pricing.title">Simple Pricing</h2>
+    <p class="section-sub reveal reveal-delay-2" data-i18n="pricing.sub">One app. Pick the plan that works for you.</p>
 
-    <div class="video-wrap reveal reveal-delay-3">
-      <video controls preload="metadata" poster="assets/promo-poster.jpg" width="1052">
-        <source src="product-video.mp4" type="video/mp4">
-        <span data-i18n="video.noSupport">Your browser doesn't support video — <a href="product-video.mp4">download it</a>.</span>
-      </video>
+    <div class="pricing-grid">
+      <div class="price-card reveal reveal-delay-1">
+        <div class="price-kicker" data-i18n="pricing.subscription">Subscription</div>
+        <h3 class="price-name" data-i18n="pricing.monthly">Monthly</h3>
+        <div class="price-amount">$1.29</div>
+        <div class="price-period" data-i18n="pricing.perMonth">/month</div>
+        <ul class="price-list">
+          <li data-i18n="pricing.unlimitedSessions">Unlimited sessions</li>
+          <li data-i18n="pricing.foreverMode">Forever mode</li>
+          <li data-i18n="pricing.cancelAnytime">Cancel anytime</li>
+        </ul>
+        <a href="https://buy.stripe.com/test_dRmfZbgxG4lAdDEePW4ko1K" target="_blank" rel="noopener" class="btn btn-ghost price-cta" data-stripe-plan="monthly" data-i18n="pricing.subscribe">Subscribe</a>
+      </div>
+
+      <div class="price-card price-card--featured reveal reveal-delay-2">
+        <div class="price-badge" data-i18n="pricing.bestValue">BEST VALUE</div>
+        <div class="price-kicker price-kicker--gold" data-i18n="pricing.oneTime">One-time</div>
+        <h3 class="price-name" data-i18n="pricing.lifetime">Lifetime</h3>
+        <div class="price-amount price-amount--gold">$9</div>
+        <div class="price-period" data-i18n="pricing.payOnce">pay once, use forever</div>
+        <ul class="price-list">
+          <li data-i18n="pricing.unlimitedSessions">Unlimited sessions</li>
+          <li data-i18n="pricing.foreverMode">Forever mode</li>
+          <li data-i18n="pricing.allUpdates">All future updates</li>
+        </ul>
+        <a href="https://buy.stripe.com/test_eVqaER2GQdWaars23a4ko0s" target="_blank" rel="noopener" class="btn btn-primary price-cta" data-stripe-plan="lifetime" data-i18n="pricing.buyLifetime">Buy Lifetime</a>
+      </div>
+
+      <div class="price-card reveal reveal-delay-3">
+        <div class="price-kicker price-kicker--orange" data-i18n="pricing.oneTime">One-time</div>
+        <h3 class="price-name" data-i18n="pricing.updatesPack">Updates Pack</h3>
+        <div class="price-amount price-amount--orange">$18</div>
+        <div class="price-period" data-i18n="pricing.updatesLifetime">lifetime of updates</div>
+        <ul class="price-list">
+          <li data-i18n="pricing.currentFeatures">All current features</li>
+          <li data-i18n="pricing.priorityUpdates">Priority updates</li>
+          <li data-i18n="pricing.earlyAccess">Early access to new features</li>
+        </ul>
+        <a href="https://buy.stripe.com/test_14A28l95e9FUbvw7nu4ko16" target="_blank" rel="noopener" class="btn btn-ghost price-cta" data-stripe-plan="updates" data-i18n="pricing.getUpdates">Get Updates</a>
+      </div>
     </div>
 
-    <div class="demo-strip">
-      <div class="gif-card reveal">
-        <img src="demo.gif" alt="MacClosedAwake app demo" loading="lazy" width="400" height="600">
-      </div>
-      <div class="demo-copy reveal reveal-delay-1">
-        <div class="kicker kicker-gold" data-i18n="video.seeIt">See it in action</div>
-        <h3 data-i18n="video.demoTitle">One click. Lid down. Still running.</h3>
-        <p data-i18n="video.demoBody">Pick a preset or go forever. The menu bar timer counts down while your Mac ignores every lid close. When time's up, sleep comes back on its own — no cleanup, no forgotten <code class="inline-code">pmset</code> flags.</p>
-      </div>
-    </div>
+    <p class="pricing-note reveal" data-i18n="pricing.secure">Secure checkout by Stripe · Instant license key · 30-day refund</p>
   </div>
 </section>
 
@@ -1364,20 +1727,41 @@ var I18N = {
     'nav.why': 'Why Us',
     'nav.pricing': 'Pricing',
     'nav.install': 'Install',
-    'nav.video': 'Video',
+    'nav.core': 'Core',
+    'nav.video': 'Film',
     'ticker.build': 'ANYBUILD · ANYRENDER · ANYDEPLOY — STILL AWAKE',
     'ticker.lid': 'LID CLOSED · MAC AWAKE · NO EXTERNAL DISPLAY',
     'ticker.brew': 'BREW INSTALL MAC-CLOSED-AWAKE · ● SLEEP DISABLED',
-    'hero.kicker': 'macOS Menu Bar Utility',
+    'hero.kicker': 'Built for the agent era',
     'hero.title1': 'Close the lid.',
     'hero.title2': 'Stay awake.',
-    'hero.sub': 'The yellow sheep keeps your Mac running with the lid shut — builds keep compiling, deploys keep shipping, and your vibe coding session never dies.',
+    'hero.sub': 'Run Claude, Codex, and every build at once. Keep the Mac awake with the lid shut — and keep the scheduler on your side.',
     'hero.download': 'Download for macOS',
     'hero.buy': 'Buy Pro — $9',
     'hero.opensource': 'Source-available · Noncommercial',
     'hero.cardLabel': 'Yellow Sheep · Keep Awake',
     'hero.sleepDisabled': 'Sleep Disabled',
     'hero.forever': '∞ Forever Mode',
+    'hero.filmBadge': 'LAUNCH FILM · 0:48',
+    'hero.meta1': 'launch film',
+    'hero.meta2': 'scheduler demo',
+    'hero.meta3': '30 fps',
+    'core.kicker': 'Scheduler',
+    'core.title1': 'Your agents are processes.',
+    'core.title2': 'The app is the handle.',
+    'core.sub': 'Claude Code spawns node, ripgrep and tsserver. Codex spawns its own tree. macOS schedules them all the same. MacClosedAwake gives each app a rule — and the rule follows every helper it spawns.',
+    'core.ecoTitle': 'Background QoS',
+    'core.ecoBody': 'taskpolicy -b biases the app and its children to the efficiency cores. The fan stays quiet.',
+    'core.fullTitle': 'OS default',
+    'core.fullBody': 'taskpolicy -B restores the default. Not demoted — the scheduler decides.',
+    'core.autoTitle': 'Follows the front app',
+    'core.autoBody': 'Front → Full, background → Eco. Pro. Manual rules are free for five apps.',
+    'core.honest': 'macOS has no cpuset. Eco is a scheduler bias, not a hard pin.',
+    'core.pillEco': 'background QoS',
+    'core.pillFull': 'OS default',
+    'core.pillAuto': 'front app',
+    'pricing.kicker': 'Pricing',
+    'pricing.secure': 'Secure checkout by Stripe · Instant license key · 30-day refund',
     'features.kicker': 'Features',
     'features.title1': 'Simple. Powerful.',
     'features.title2': 'Always awake.',
@@ -1439,7 +1823,7 @@ var I18N = {
     'features.memoryBody': "Every app's real memory footprint, sorted. Hit Pause to freeze it with SIGSTOP — CPU drops to zero instantly, and it resumes mid-operation with no data loss.",
     'features.scheduler': 'Scheduler',
     'features.coreControlTitle': 'Core Control',
-    'features.coreControlBody': "Steer each app toward the efficiency cores. Background builds stay cooler while the app you're using keeps the P-cores — Eco is a scheduler bias, not a hard pin.",
+    'features.coreControlBody': "Steer each app toward the efficiency cores. Claude Code and Codex get a rule that follows their whole process tree — Eco is a scheduler bias, not a hard pin.",
     'features.disk': 'Storage',
     'features.diskTitle': 'Disk Cleanup',
     'features.diskBody': 'Scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.',
@@ -1488,25 +1872,25 @@ var I18N = {
     'pricing.subscription': 'Subscription',
     'pricing.monthly': 'Monthly',
     'pricing.perMonth': '/month',
-    'pricing.unlimitedSessions': '✓ Unlimited sessions',
-    'pricing.foreverMode': '✓ Forever mode',
-    'pricing.cancelAnytime': '✓ Cancel anytime',
+    'pricing.unlimitedSessions': 'Unlimited sessions',
+    'pricing.foreverMode': 'Forever mode',
+    'pricing.cancelAnytime': 'Cancel anytime',
     'pricing.subscribe': 'Subscribe',
     'pricing.bestValue': 'BEST VALUE',
     'pricing.oneTime': 'One-time',
     'pricing.lifetime': 'Lifetime',
     'pricing.payOnce': 'pay once, use forever',
-    'pricing.allUpdates': '✓ All future updates',
+    'pricing.allUpdates': 'All future updates',
     'pricing.buyLifetime': 'Buy Lifetime',
     'pricing.updatesPack': 'Updates Pack',
     'pricing.updatesLifetime': 'lifetime of updates',
-    'pricing.currentFeatures': '✓ All current features',
-    'pricing.priorityUpdates': '✓ Priority updates',
-    'pricing.earlyAccess': '✓ Early access to new features',
+    'pricing.currentFeatures': 'All current features',
+    'pricing.priorityUpdates': 'Priority updates',
+    'pricing.earlyAccess': 'Early access to new features',
     'pricing.getUpdates': 'Get Updates',
     'video.kicker': 'Product Video',
     'video.title': 'Watch the sheep at work',
-    'video.sub': '30 seconds of lid-closing, build-surviving, sleep-defying action.',
+    'video.sub': '48 seconds of lid-closing, agent-scheduling, sleep-defying action.',
     'video.noSupport': 'Your browser doesn\'t support video — <a href="product-video.mp4">download it</a>.',
     'video.seeIt': 'See it in action',
     'video.demoTitle': 'One click. Lid down. Still running.',
@@ -1524,20 +1908,41 @@ var I18N = {
     'nav.why': '为什么选我们',
     'nav.pricing': '价格',
     'nav.install': '安装',
-    'nav.video': '视频',
+    'nav.core': '核心',
+    'nav.video': '影片',
     'ticker.build': '任意构建 · 任意渲染 · 任意部署 —— 持续唤醒',
     'ticker.lid': '合盖 · Mac 不睡 · 无需外接显示器',
     'ticker.brew': 'BREW INSTALL MAC-CLOSED-AWAKE · ● 已禁用睡眠',
-    'hero.kicker': 'macOS 菜单栏小工具',
+    'hero.kicker': '为 Agent 时代而生',
     'hero.title1': '合上盖子。',
     'hero.title2': '保持唤醒。',
-    'hero.sub': '黄羊让你的 Mac 在合盖时持续运行 —— 构建继续编译，部署继续发布，你的氛围编程会话永不中断。',
+    'hero.sub': '同时跑 Claude、Codex 和所有构建。合上盖子也让 Mac 保持唤醒 —— 并让调度器站在你这边。',
     'hero.download': '下载 macOS 版',
     'hero.buy': '购买专业版 — $9',
     'hero.opensource': '源码可用 · 禁止商用',
     'hero.cardLabel': '黄羊 · 保持唤醒',
     'hero.sleepDisabled': '已禁用睡眠',
     'hero.forever': '∞ 永久模式',
+    'hero.filmBadge': '宣传片 · 0:48',
+    'hero.meta1': '宣传片',
+    'hero.meta2': '调度演示',
+    'hero.meta3': '30 帧',
+    'core.kicker': '调度器',
+    'core.title1': '你的 Agent 是进程。',
+    'core.title2': '应用才是抓手。',
+    'core.sub': 'Claude Code 会拉起 node、ripgrep 和 tsserver；Codex 有自己的进程树。macOS 对它们一视同仁。MacClosedAwake 给每个应用一条规则 —— 规则会跟随它派生的每一个 helper。',
+    'core.ecoTitle': '后台 QoS',
+    'core.ecoBody': 'taskpolicy -b 把应用及其子进程偏向能效核。风扇更安静。',
+    'core.fullTitle': '系统默认',
+    'core.fullBody': 'taskpolicy -B 恢复默认。不是被降级 —— 交给调度器决定。',
+    'core.autoTitle': '跟随前台应用',
+    'core.autoBody': '前台 → Full，后台 → Eco。Pro 功能。手动规则免费可用五个应用。',
+    'core.honest': 'macOS 没有 cpuset。Eco 是调度偏好，不是硬绑定。',
+    'core.pillEco': '后台 QoS',
+    'core.pillFull': '系统默认',
+    'core.pillAuto': '前台应用',
+    'pricing.kicker': '定价',
+    'pricing.secure': 'Stripe 安全结账 · 立即发放授权码 · 30 天退款',
     'features.kicker': '功能',
     'features.title1': '简洁。强大。',
     'features.title2': '始终唤醒。',
@@ -1599,7 +2004,7 @@ var I18N = {
     'features.memoryBody': '按真实内存占用排序。点「暂停」用 SIGSTOP 冻结它——CPU 立刻归零，恢复时从中断处继续，不丢数据。',
     'features.scheduler': '调度',
     'features.coreControlTitle': '核心调度',
-    'features.coreControlBody': '把每个 App 的调度偏向能效核。后台构建更凉快，你正在用的 App 继续使用 P 核——Eco 是调度偏好，不是硬性绑定。',
+    'features.coreControlBody': '把每个 App 的调度偏向能效核。Claude Code 和 Codex 的规则会跟随整棵进程树 —— Eco 是调度偏好，不是硬绑定。',
     'features.disk': '存储',
     'features.diskTitle': '磁盘清理',
     'features.diskBody': '扫描已知 App 和开发工具的可重建缓存，显示真实大小，只删除属主工具能重新生成的内容——绝不动聊天记录或模型。',
@@ -1648,21 +2053,21 @@ var I18N = {
     'pricing.subscription': '订阅',
     'pricing.monthly': '月付',
     'pricing.perMonth': '/月',
-    'pricing.unlimitedSessions': '✓ 无限次会话',
-    'pricing.foreverMode': '✓ 永久模式',
-    'pricing.cancelAnytime': '✓ 随时取消',
+    'pricing.unlimitedSessions': '无限次会话',
+    'pricing.foreverMode': '永久模式',
+    'pricing.cancelAnytime': '随时取消',
     'pricing.subscribe': '订阅',
     'pricing.bestValue': '最超值',
     'pricing.oneTime': '一次性',
     'pricing.lifetime': '终身版',
     'pricing.payOnce': '一次付费，永久使用',
-    'pricing.allUpdates': '✓ 所有未来更新',
+    'pricing.allUpdates': '所有未来更新',
     'pricing.buyLifetime': '购买终身版',
     'pricing.updatesPack': '更新包',
     'pricing.updatesLifetime': '终身更新',
-    'pricing.currentFeatures': '✓ 所有当前功能',
-    'pricing.priorityUpdates': '✓ 优先更新',
-    'pricing.earlyAccess': '✓ 新功能抢先体验',
+    'pricing.currentFeatures': '所有当前功能',
+    'pricing.priorityUpdates': '优先更新',
+    'pricing.earlyAccess': '新功能抢先体验',
     'pricing.getUpdates': '获取更新',
     'video.kicker': '产品视频',
     'video.title': '看黄羊如何工作',

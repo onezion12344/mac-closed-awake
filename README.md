@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://onezion12344.github.io/mac-closed-awake/#video"><b>▶ Watch the 30-second launch film</b></a>
+  <a href="https://onezion12344.github.io/mac-closed-awake/#video"><b>▶ Watch the 48-second launch film — Core scheduling for Claude Code and Codex</b></a>
 </p>
 
 ## Why?
@@ -55,6 +55,24 @@ wait, or typing a passage — instead of a password. Passing grants a per-app gr
 Only user-installed apps under `/Applications` and `~/Applications` can be vaulted; Apple
 and system apps are block-only. Bundles are never deleted, and quitting the app ends the
 session and restores normal behaviour.
+
+## Core control
+
+<p align="center">
+  <img src="docs/images/core-tab.png" width="640" alt="MacClosedAwake Core tab — Claude on Eco, Codex on Full, VS Code on Auto">
+</p>
+
+Agents don't run as one process. Claude Code spawns node, ripgrep and tsserver; Codex
+spawns its own tree; a build adds workers. macOS schedules all of them with the same
+priority, so the app you're looking at competes with the one thinking in the background.
+
+The Core tab assigns a rule to the **app**, not a PID. Eco runs `taskpolicy -b` on the app
+and every helper it spawns (background QoS, biased to the efficiency cores); Full runs
+`taskpolicy -B` and restores the OS default. Auto (Pro) follows the front app: front →
+Full, background → Eco. Manual rules are free for five apps.
+
+macOS has no cpuset, so Eco is a scheduler bias, not a hard pin. Full means "not demoted",
+not "pinned to P-cores".
 
 ## Perfect for
 
