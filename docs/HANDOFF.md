@@ -5,7 +5,7 @@ the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
 **Current:** Native 2.0, version **2.2.0**, macOS 14+, 189 tests / 36 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
-**Status:** shipping; live Stripe checkout is the only incomplete launch item.
+**Status:** shipping; live Stripe links are wired. Remaining: a real-card smoke test, agent-native live-path verification, and the final film SHA swap.
 
 Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
 root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
@@ -107,24 +107,19 @@ with a 15 s artifact-settle delay.
 
 ## P0 — before calling the launch complete
 
-1. **Live Stripe links.** The site still uses the three `buy.stripe.com/test_*`
-   URLs. Another session is creating the live Payment Links/worker; when its
-   handoff exists, run `scripts/set-stripe-links.py <monthly> <lifetime>
-   <updates>` and redeploy Pages. Do not publish test links as live.
-2. **Final film label.** The live 48 s film is SHA `a38fa95d…`; it still reads
-   “ChatGPT” on the 40–44 s lid-scene card. A source fix (`s7-payoff` →
-   “Codex”) and a re-render exist, but the render host was unreachable
-   (`Connection timed out during banner exchange`). When the host returns,
-   copy the new MP4, verify the 41 s frame + SHA, replace
-   `landing/product-video.mp4`, and redeploy. The poster at 15.5 s is unchanged.
+1. **Live Stripe checkout — wired, needs a real-card smoke test.** The three
+   live links and the `mca-license` worker are in place; no live charge was run.
+   Buy the lowest-value SKU with a real card, confirm the key, refund, and
+   check the worker success page.
+2. **Final film label — fixed.** The 41 s frame now reads “Codex”; the live film
+   is SHA `34ba43d0…` (13,526,914 bytes). The poster at 15.5 s is unchanged.
 3. **Verify agent-native live path.** The UI is wired and builds, but the
    libproc cwd/process-table reader has only been unit-tested with fakes.
    Exercise it against real `claude`/`codex` sessions, then remove the beta tag.
 
 ## P1 — should follow
 
-- Deploy the Stripe Worker for automatic key delivery (`scripts/deploy-worker.sh`),
-  or keep manual key minting and change the “Instant license key” copy.
+- Monitor the live Stripe links and worker; document the refund flow.
 - Keep the `v2.2.0` release notes in sync when the film label fix or Stripe
   live links land.
 - Add a Chinese-caption or 9:16 cut of the film.

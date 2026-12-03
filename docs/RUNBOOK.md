@@ -158,13 +158,16 @@ session yet.
   `data-stripe-plan="monthly|lifetime|updates"`.
 - `scripts/set-stripe-links.py MONTHLY LIFETIME UPDATES` swaps all three live
   URLs atomically and refuses `/test_` links.
-- As of **2026-12-03** the page still points at the three `buy.stripe.com/test_*`
-  links. A separate session is creating the live links/worker; treat
-  `.superpowers/promo/stripe-result.json` (if present) as the handoff artifact.
-- `worker/src/index.js` is the optional Cloudflare Worker that verifies a paid
-  Checkout Session and mints an `MCA-…` key. It needs `MCA_PRIVATE_KEY`,
-  `STRIPE_SECRET_KEY` and `ADMIN_TOKEN` via `wrangler secret put`. Deployment
-  is not verified until `stripe`/`wrangler` authentication is available.
+- Live links are wired as of **2026-12-04**:
+  - monthly `https://buy.stripe.com/8x26oB4OY7xM2Z04bi4ko04`
+  - lifetime `https://buy.stripe.com/00w28la9i7xM6bcfU04ko01`
+  - updates `https://buy.stripe.com/bJe3cp5T29FU2Z06jq4ko03`
+- Worker `https://mca-license.onezion12344.workers.dev` reports `health ok`;
+  `STRIPE_SECRET_KEY` is set and verified (a fake session returns Stripe 404,
+  not 401); the Payment Links redirect to
+  `.../success?session_id={CHECKOUT_SESSION_ID}`.
+- No real-card charge was run in this pass. Buy the lowest-value SKU, confirm
+  the key, refund, and check the success page before announcing.
 
 The web pricing note says “Instant license key”. If the Worker is not deployed,
 the owner mints keys manually:
