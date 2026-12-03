@@ -84,8 +84,12 @@ final class AppState: ObservableObject {
         self.power = PMSetPowerReader()
         self.assertionReader = IOKitSleepAssertionReader()
         self.sessionSnapshot = session.snapshot
-        self.config = session.currentConfig
-        self.rulesState = rules.state(isPro: session.currentConfig.isPro)
+        session.startTrialIfNeeded()
+        let initialConfig = session.currentConfig
+        self.config = initialConfig
+        self.rulesState = rules.state(
+            isPro: initialConfig.isPro || Trial.isActive(millis: initialConfig.trialStartedAt)
+        )
         self.thermalLevel = ThermalLevel(ProcessInfo.processInfo.thermalState)
         self.thermal = ThermalGuard(
             rules: rules,
@@ -325,7 +329,7 @@ final class AppState: ObservableObject {
 
     func refreshConfig() {
         config = session.currentConfig
-        rulesState = rules.state(isPro: config.isPro)
+        rulesState = rules.state(isPro: isPro)
         syncFocusWatcher()
     }
 
@@ -496,8 +500,8 @@ final class AppState: ObservableObject {
     func rulesTick() async {
         let front = focusWatcher?.currentBundleId
             ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        await rules.tick(frontBundleId: front, isPro: config.isPro)
-        let next = rules.state(isPro: config.isPro)
+        await rules.tick(frontBundleId: front, isPro: isPro)
+        let next = rules.state(isPro: isPro)
         if next != rulesState { rulesState = next }
         syncFocusWatcher()
     }
@@ -510,7 +514,7 @@ final class AppState: ObservableObject {
             bundleId: bundleId,
             name: name,
             mode: mode,
-            isPro: config.isPro,
+            isPro: isPro,
             pids: pids
         )
         switch result {
@@ -952,7 +956,15 @@ final class AppState: ObservableObject {
 
     // MARK: - Return value helpers
 
-    var isPro: Bool { config.isPro }
+    var isPro: Bool { config.isPro || isTrialActive }
+
+    var isTrialActive: Bool {
+        !config.isPro && Trial.isActive(millis: config.trialStartedAt)
+    }
+
+    var trialDaysRemaining: Int {
+        isTrialActive ? Trial.daysRemaining(millis: config.trialStartedAt) : 0
+    }
     var sessionActive: Bool { sessionSnapshot.isActive }
     var helperHealthy: Bool { helperError == nil && helperSleepDisabled != nil }
 

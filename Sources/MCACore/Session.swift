@@ -330,6 +330,15 @@ public final class SessionStore {
         emit()
     }
 
+    /// Starts the 3-month Pro trial on the first launch of this build. A
+    /// licensed user also gets a start timestamp, but the licence branch wins.
+    public func startTrialIfNeeded(now: Date = Date()) {
+        guard config.trialStartedAt == nil else { return }
+        config.trialStartedAt = Trial.startMillis(now: now)
+        saveConfig()
+        emit()
+    }
+
     public func setThermalGuard(_ enabled: Bool) {
         config.thermalGuard = enabled
         saveConfig()

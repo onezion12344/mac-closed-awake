@@ -844,6 +844,42 @@ footer a:hover { text-decoration: underline; }
 /* ═══════════════════════════════════════════════
    RESPONSIVE
    ═══════════════════════════════════════════════ */
+
+/* Three-month Pro trial */
+.trial-banner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: 980px;
+  margin: 0 auto 8px;
+  padding: 16px 20px;
+  border: 1px solid rgba(240,192,74,0.35);
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, rgba(240,192,74,0.10), rgba(74,173,173,0.06)),
+    var(--card);
+}
+.trial-pill {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: var(--bg);
+  background: var(--gradient-warm);
+  border-radius: 999px;
+  padding: 6px 10px;
+}
+.trial-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trial-copy b { font-size: 15px; font-weight: 650; color: var(--cream); }
+.trial-copy span { font-size: 12px; color: var(--muted); }
+.trial-cta { margin-left: auto; flex: none; padding: 10px 18px; font-size: 13px; }
+@media (max-width: 600px) {
+  .trial-banner { flex-wrap: wrap; gap: 10px; padding: 14px 16px; }
+  .trial-copy { flex: 1 1 100%; order: 3; }
+  .trial-cta { margin-left: 0; order: 4; width: 100%; justify-content: center; }
+}
+
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; padding: 64px 0 72px; gap: 40px; }
   .hero-card { max-width: 420px; margin: 0 auto; }
@@ -1653,6 +1689,15 @@ npm install &amp;&amp; npm start</code>
     <h2 class="reveal reveal-delay-1" data-i18n="pricing.title">Simple Pricing</h2>
     <p class="section-sub reveal reveal-delay-2" data-i18n="pricing.sub">One app. Pick the plan that works for you.</p>
 
+    <div class="trial-banner reveal reveal-delay-2">
+      <span class="trial-pill" data-i18n="pricing.trialPill">3 MONTHS FREE</span>
+      <div class="trial-copy">
+        <b data-i18n="pricing.trialTitle">Try Pro free for three months.</b>
+        <span data-i18n="pricing.trialBody">Every install starts with the full Pro trial. No card required.</span>
+      </div>
+      <a href="https://github.com/onezion12344/mac-closed-awake/releases/latest" class="btn btn-primary trial-cta" data-i18n="pricing.trialCta">Start free</a>
+    </div>
+
     <div class="pricing-grid">
       <div class="price-card reveal reveal-delay-1">
         <div class="price-kicker" data-i18n="pricing.subscription">Subscription</div>
@@ -1762,6 +1807,10 @@ var I18N = {
     'core.pillAuto': 'front app',
     'pricing.kicker': 'Pricing',
     'pricing.secure': 'Secure checkout by Stripe · Instant license key · 30-day refund',
+    'pricing.trialPill': '3 MONTHS FREE',
+    'pricing.trialTitle': 'Try Pro free for three months.',
+    'pricing.trialBody': 'Every install starts with the full Pro trial. No card required.',
+    'pricing.trialCta': 'Start free',
     'features.kicker': 'Features',
     'features.title1': 'Simple. Powerful.',
     'features.title2': 'Always awake.',
@@ -1943,6 +1992,10 @@ var I18N = {
     'core.pillAuto': '前台应用',
     'pricing.kicker': '定价',
     'pricing.secure': 'Stripe 安全结账 · 立即发放授权码 · 30 天退款',
+    'pricing.trialPill': '免费 3 个月',
+    'pricing.trialTitle': '免费试用 Pro 三个月。',
+    'pricing.trialBody': '每次安装都自带完整 Pro 试用，无需绑卡。',
+    'pricing.trialCta': '免费开始',
     'features.kicker': '功能',
     'features.title1': '简洁。强大。',
     'features.title2': '始终唤醒。',

@@ -40,7 +40,7 @@ struct SettingsTab: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(text: "Licence")
-                if state.isPro {
+                if state.config.isPro {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(Theme.gold)
@@ -59,6 +59,24 @@ struct SettingsTab: View {
                             .buttonStyle(SecondaryButtonStyle())
                     }
                 } else {
+                    if state.isTrialActive {
+                        HStack(spacing: 8) {
+                            Image(systemName: "gift.fill")
+                                .foregroundStyle(Theme.gold)
+                            Text("Pro trial · \(state.trialDaysRemaining) days left")
+                                .font(Theme.label(12, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                        }
+                        Text("Every install includes 3 months of Pro. No card required.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                    } else {
+                        Text("Your 3-month Pro trial has ended. Activate a code to keep Auto and unlimited rules.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                    }
+
                     HStack(spacing: 8) {
                         TextField("MCA-… activation code", text: $licence)
                             .textFieldStyle(.roundedBorder)

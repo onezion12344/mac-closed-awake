@@ -30,6 +30,8 @@ public struct AppConfig: Codable, Equatable {
     public var licenseKey: String = ""
     public var nuclearSudoInstalled: Bool = false
     public var proEmail: String = ""
+    /// Millisecond epoch when the 3-month Pro trial started. Nil on older configs.
+    public var trialStartedAt: Int64?
     public var remaining: Int = 0
     public var restoreWindow: Bool = true
     public var sleepGrace: Bool = true
@@ -46,7 +48,7 @@ public struct AppConfig: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case animationPolicy, batteryProtect, forceSleep, isAwake, isPro,
-             keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail,
+             keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
              windowBounds, helperInstalled
     }
@@ -62,6 +64,7 @@ public struct AppConfig: Codable, Equatable {
         licenseKey = try known.decodeIfPresent(String.self, forKey: .licenseKey) ?? ""
         nuclearSudoInstalled = try known.decodeIfPresent(Bool.self, forKey: .nuclearSudoInstalled) ?? false
         proEmail = try known.decodeIfPresent(String.self, forKey: .proEmail) ?? ""
+        trialStartedAt = try known.decodeIfPresent(Int64.self, forKey: .trialStartedAt)
         remaining = try known.decodeIfPresent(Int.self, forKey: .remaining) ?? 0
         restoreWindow = try known.decodeIfPresent(Bool.self, forKey: .restoreWindow) ?? true
         sleepGrace = try known.decodeIfPresent(Bool.self, forKey: .sleepGrace) ?? true
@@ -90,6 +93,7 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(licenseKey, forKey: AnyCodingKey("licenseKey"))
         try c.encode(nuclearSudoInstalled, forKey: AnyCodingKey("nuclearSudoInstalled"))
         try c.encode(proEmail, forKey: AnyCodingKey("proEmail"))
+        try c.encodeIfPresent(trialStartedAt, forKey: AnyCodingKey("trialStartedAt"))
         try c.encode(remaining, forKey: AnyCodingKey("remaining"))
         try c.encode(restoreWindow, forKey: AnyCodingKey("restoreWindow"))
         try c.encode(sleepGrace, forKey: AnyCodingKey("sleepGrace"))

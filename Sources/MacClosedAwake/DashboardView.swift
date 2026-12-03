@@ -100,7 +100,7 @@ struct DashboardView: View {
                         .font(Theme.label(10, weight: .medium))
                         .foregroundStyle(state.helperHealthy ? Theme.muted : Theme.orange)
                 }
-                Text(state.isPro ? "Pro" : "Free")
+                Text(state.config.isPro ? "Pro" : (state.isTrialActive ? "Trial · \(state.trialDaysRemaining)d" : "Free"))
                     .font(Theme.label(10, weight: .semibold))
                     .foregroundStyle(state.isPro ? Theme.gold : Theme.muted)
             }
