@@ -368,7 +368,8 @@ final class FocusController: ObservableObject {
         guard let bundleId = app.bundleIdentifier else { return }
         // The challenge panel activates this app; never challenge ourselves.
         guard bundleId != Bundle.main.bundleIdentifier else { return }
-        guard shield.isActive() else { return }
+        // Block rules are not session-gated: the user set this app to Block,
+        // so opening it asks for the challenge even without a focus timer.
         guard shield.decision(bundleId: bundleId) == .blocked else { return }
 
         // Hide before the pending-challenge guard. Clicking the blocked app's

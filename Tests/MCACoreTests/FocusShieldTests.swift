@@ -167,29 +167,33 @@ struct FocusShieldSessionTests {
         }
     }
 
-    @Test("blocked apps are only blocked while a session is active")
-    func decisionsFollowSessionState() throws {
+    @Test("blocked apps are blocked whether or not a session runs")
+    func decisionsAreIndependentOfSessionState() throws {
         try withTemporaryDirectory { directory in
             let shield = makeShield(in: directory)
             shield.config.blockedBundleIds = ["com.example.blocked"]
             shield.config.vaultedBundleIds = ["com.example.vaulted"]
             let now = Date()
 
-            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .allowed)
+            // No session: the Block rule is already in force.
+            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .blocked)
+            #expect(shield.decision(bundleId: "com.example.vaulted", at: now) == .blocked)
+            #expect(shield.decision(bundleId: "com.example.other", at: now) == .allowed)
 
+            // The optional timer does not change the verdict.
             shield.startSession(minutes: 50)
             #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .blocked)
             #expect(shield.decision(bundleId: "com.example.vaulted", at: now) == .blocked)
             #expect(shield.decision(bundleId: "com.example.other", at: now) == .allowed)
 
             shield.stopSession()
-            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .allowed)
-            #expect(shield.decision(bundleId: "com.example.vaulted", at: now) == .allowed)
+            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .blocked)
+            #expect(shield.decision(bundleId: "com.example.vaulted", at: now) == .blocked)
         }
     }
 
-    @Test("an expired session stops blocking")
-    func expiredSessionAllowsEverything() throws {
+    @Test("an expired timer leaves blocking on")
+    func expiredSessionStillBlocks() throws {
         try withTemporaryDirectory { directory in
             let shield = makeShield(in: directory)
             let now = Date()
@@ -199,7 +203,7 @@ struct FocusShieldSessionTests {
             shield.config.sessionEnd = now.addingTimeInterval(-1)
 
             #expect(shield.isActive(at: now) == false)
-            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .allowed)
+            #expect(shield.decision(bundleId: "com.example.blocked", at: now) == .blocked)
         }
     }
 }
@@ -246,8 +250,8 @@ struct FocusShieldGraceTests {
         }
     }
 
-    @Test("stopping a session clears outstanding grace")
-    func stopClearsGrace() throws {
+    @Test("stopping the timer leaves an outstanding grace intact")
+    func stopKeepsGrace() throws {
         try withTemporaryDirectory { directory in
             let shield = makeShield(in: directory)
             let now = Date()
@@ -257,12 +261,14 @@ struct FocusShieldGraceTests {
 
             shield.stopSession()
 
-            #expect(shield.isInGrace(bundleId: "com.example.blocked", at: now) == false)
+            #expect(shield.isInGrace(bundleId: "com.example.blocked", at: now))
+            #expect(shield.decision(bundleId: "com.example.blocked", at: now.addingTimeInterval(299)) == .allowed)
+            #expect(shield.decision(bundleId: "com.example.blocked", at: now.addingTimeInterval(300)) == .blocked)
         }
     }
 
-    @Test("starting a new session clears grace left from the previous one")
-    func startClearsGrace() throws {
+    @Test("starting the timer leaves an outstanding grace intact")
+    func startKeepsGrace() throws {
         try withTemporaryDirectory { directory in
             let shield = makeShield(in: directory)
             let now = Date()
@@ -272,7 +278,7 @@ struct FocusShieldGraceTests {
 
             shield.startSession(minutes: 10)
 
-            #expect(shield.isInGrace(bundleId: "com.example.blocked", at: now) == false)
+            #expect(shield.isInGrace(bundleId: "com.example.blocked", at: now))
         }
     }
 }

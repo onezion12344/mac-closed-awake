@@ -154,19 +154,20 @@ struct FocusTab: View {
                 Text(remainingText(now: now, end: snapshot.sessionEnd))
                     .font(Theme.number(22))
                     .foregroundStyle(Theme.text)
-                Text("\(snapshot.blockedBundleIds.count) blocked · \(snapshot.vaultEntries.count) vaulted. Activating a blocked app hides it and asks for the challenge.")
+                Text("\(snapshot.blockedBundleIds.count) blocked · \(snapshot.vaultEntries.count) vaulted. Blocked apps are hidden whenever you open them; the session is only a timer.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Stop Session") { state.stopFocusSession() }
                     .buttonStyle(SecondaryButtonStyle())
+                    .help("Stops the timer. Blocked apps stay blocked.")
             } else {
                 if snapshot.isActive, let end = snapshot.sessionEnd, now >= end {
                     Text("The timed session has ended.")
                         .font(Theme.label(10, weight: .medium))
                         .foregroundStyle(Theme.orange)
                 }
-                Text("Pick a length. The shield watches app activation only while a session is active; quitting MacClosedAwake ends it.")
+                Text("Blocked apps are hidden whenever you open them. Start a session only if you also want a focus timer; quitting MacClosedAwake keeps the block list.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

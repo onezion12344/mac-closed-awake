@@ -77,8 +77,9 @@ public final class FocusShield {
 
     // MARK: - Session
 
-    /// Starts a session. `minutes == nil` runs until `stopSession()`;
-    /// a timed session expires at its deadline and starts blocking nothing.
+    /// Starts an optional focus timer. `minutes == nil` runs until
+    /// `stopSession()`. The timer is independent of blocking: setting an app to
+    /// Block hides it whenever it is opened, with or without a session.
     public func startSession(minutes: Int?) {
         isSessionRunning = true
         if let minutes {
@@ -89,13 +90,11 @@ public final class FocusShield {
         } else {
             config.sessionEnd = nil
         }
-        graceExpiry.removeAll()
     }
 
     public func stopSession() {
         isSessionRunning = false
         config.sessionEnd = nil
-        graceExpiry.removeAll()
     }
 
     public func isActive(at now: Date = Date()) -> Bool {
@@ -106,10 +105,10 @@ public final class FocusShield {
 
     // MARK: - Decisions
 
-    /// Blocked and vaulted bundle ids are both refused while a session is
-    /// active, unless that bundle holds a live grace window.
+    /// Blocked and vaulted bundle ids are refused whenever they are activated,
+    /// with or without a focus session. The session is an optional timer; a
+    /// live grace window is the one temporary exception.
     public func decision(bundleId: String, at now: Date = Date()) -> FocusDecision {
-        guard isActive(at: now) else { return .allowed }
         let protected = config.blockedBundleIds.contains(bundleId)
             || config.vaultedBundleIds.contains(bundleId)
         guard protected else { return .allowed }
