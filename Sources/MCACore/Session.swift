@@ -356,6 +356,11 @@ public final class SessionStore {
         saveConfig()
     }
 
+    public func setFrostOverlay(_ enabled: Bool) {
+        config.frostOverlay = enabled
+        saveConfig()
+    }
+
     public func setWindowBounds(_ bounds: WindowBounds?) {
         config.windowBounds = bounds
         saveConfig()

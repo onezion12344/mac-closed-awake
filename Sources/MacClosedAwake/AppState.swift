@@ -71,6 +71,13 @@ final class AppState: ObservableObject {
     private var memoryTimer: Timer?
     private var refreshingHelper = false
 
+    /// The ice overlay is created on first use; it adds no observers or windows
+    /// until an app is actually frozen.
+    lazy var frost: FrostOverlayController = FrostOverlayController { [weak self] name in
+        guard let self else { return }
+        Task { await self.thaw(name: name) }
+    }
+
     init() {
         let notifier = SystemNotifier()
         self.notifier = notifier
@@ -442,6 +449,10 @@ final class AppState: ObservableObject {
         memory = await sampler.snapshot()
         frozenNames = await sampler.frozenNames()
         thermalLevel = thermal.level
+        if config.frostOverlay {
+            let stopped = Set((memory?.apps ?? []).filter { $0.frozen || $0.partial }.map(\.name))
+            frost.reconcile(frozen: stopped)
+        }
     }
 
     func freeze(_ app: SampledApp) async {
@@ -453,6 +464,9 @@ final class AppState: ObservableObject {
             banner = Banner(text: outcome.error ?? "Could not freeze \(app.name).", tone: .error)
         } else {
             banner = nil
+            if config.frostOverlay {
+                frost.show(app)
+            }
         }
         await refreshMemory()
     }
@@ -470,6 +484,8 @@ final class AppState: ObservableObject {
                 text: outcome.error ?? "Could not resume \(name) completely. Try again, or use Kill.",
                 tone: .warning
             )
+        } else if config.frostOverlay {
+            frost.hide(name: name)
         }
         await refreshMemory()
     }
@@ -481,6 +497,7 @@ final class AppState: ObservableObject {
         // The snapshot lets Thaw All reach a partial group that has no record
         // (another tool, a job-control stop, or a crash between signal and save).
         _ = await sampler.thawAll(liveApps: memory?.apps)
+        if config.frostOverlay { frost.hideAll() }
         await refreshMemory()
     }
 
@@ -498,11 +515,25 @@ final class AppState: ObservableObject {
                 text: "Killed \(app.name) — \(outcome.terminated) process(es) exited\(forced).",
                 tone: .info
             )
+            if config.frostOverlay { frost.hide(name: app.name) }
         } else {
             banner = Banner(text: outcome.error ?? "Could not kill \(app.name).", tone: .error)
         }
         await refreshMemory()
     }
+
+    func setFrostOverlay(_ enabled: Bool) {
+        setConfig { $0.setFrostOverlay(enabled) }
+        if enabled {
+            guard let memory else { return }
+            for app in memory.apps where app.frozen || app.partial {
+                frost.show(app)
+            }
+        } else {
+            frost.removeAll(animated: false)
+        }
+    }
+
 
     // MARK: - Rules
 
@@ -933,6 +964,7 @@ final class AppState: ObservableObject {
             tone: .info
         )
         _ = await sampler.thawAll()
+        frost.removeAll(animated: false)
         await rules.restoreAll()
         await agentRules.restoreAll()
         await session.stop(reason: "nuclear")

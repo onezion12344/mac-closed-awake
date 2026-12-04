@@ -25,6 +25,8 @@ public struct AppConfig: Codable, Equatable {
     public var animationPolicy: String = "strict"
     public var batteryProtect: Bool = true
     public var forceSleep: Bool = false
+    /// Draw the static ice layer over a frozen app's windows.
+    public var frostOverlay: Bool = true
     public var isAwake: Bool = false
     public var isPro: Bool = false
     public var keepDisplayAwake: Bool = true
@@ -49,7 +51,7 @@ public struct AppConfig: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case agentNativeRules
-        case animationPolicy, batteryProtect, forceSleep, isAwake, isPro,
+        case animationPolicy, batteryProtect, forceSleep, frostOverlay, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
              windowBounds, helperInstalled
@@ -61,6 +63,7 @@ public struct AppConfig: Codable, Equatable {
         animationPolicy = try known.decodeIfPresent(String.self, forKey: .animationPolicy) ?? "strict"
         batteryProtect = try known.decodeIfPresent(Bool.self, forKey: .batteryProtect) ?? true
         forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
+        frostOverlay = try known.decodeIfPresent(Bool.self, forKey: .frostOverlay) ?? true
         isAwake = try known.decodeIfPresent(Bool.self, forKey: .isAwake) ?? false
         isPro = try known.decodeIfPresent(Bool.self, forKey: .isPro) ?? false
         keepDisplayAwake = try known.decodeIfPresent(Bool.self, forKey: .keepDisplayAwake) ?? true
@@ -91,6 +94,7 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(animationPolicy, forKey: AnyCodingKey("animationPolicy"))
         try c.encode(batteryProtect, forKey: AnyCodingKey("batteryProtect"))
         try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))
+        try c.encode(frostOverlay, forKey: AnyCodingKey("frostOverlay"))
         try c.encode(isAwake, forKey: AnyCodingKey("isAwake"))
         try c.encode(isPro, forKey: AnyCodingKey("isPro"))
         try c.encode(keepDisplayAwake, forKey: AnyCodingKey("keepDisplayAwake"))

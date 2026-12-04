@@ -442,6 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Quitting ends a focus session; persist the stopped state before
             // the process goes away so the next launch cannot resume it.
             state.focus.shutdown()
+            state.frost.shutdown()
             await state.session.shutdown()
             _ = await state.sampler.thawAll()
             await state.rules.restoreAll()

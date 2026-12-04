@@ -245,6 +245,14 @@ struct MemoryTab: View {
                                 .font(Theme.label(9))
                                 .foregroundStyle(Theme.muted)
                                 .lineLimit(1)
+                            if app.kind == "bin", !app.origins.isEmpty {
+                                Text(originSummary(app))
+                                    .font(Theme.label(9))
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .help(originDetail(app))
+                            }
                             if app.frozen {
                                 Text("FROZEN")
                                     .font(Theme.label(8, weight: .bold))
@@ -348,6 +356,25 @@ struct MemoryTab: View {
             }
         )
         .onPreferenceChange(TableWidthKey.self) { tableWidth = $0 }
+    }
+
+    /// "via zsh · Orca Agents" for a binary started by a shell inside an app;
+    /// "via launchd" for a daemon. The immediate parent is the part the user
+    /// recognises, the app is the part that tells them where to look.
+    private func originSummary(_ app: SampledApp) -> String {
+        guard let first = app.origins.first else { return "" }
+        let extra = app.origins.count > 1 ? " +\(app.origins.count - 1)" : ""
+        if let parent = first.chain.first, parent != first.name {
+            return "via \(parent) · \(first.name)\(extra)"
+        }
+        return "via \(first.name)\(extra)"
+    }
+
+    private func originDetail(_ app: SampledApp) -> String {
+        app.origins.map { origin in
+            let chain = origin.chain.joined(separator: " ← ")
+            return "\(origin.name) ×\(origin.count)" + (chain.isEmpty ? "" : "\n\(chain)")
+        }.joined(separator: "\n\n")
     }
 
     private var thermalCard: some View {

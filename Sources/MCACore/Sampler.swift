@@ -1,5 +1,31 @@
 import Foundation
 
+/// Who started a binary row's processes. `name` is the nearest `.app` ancestor
+/// when there is one (e.g. Orca Agents), otherwise the nearest non-system
+/// ancestor (e.g. cc-connect), otherwise launchd. `chain` is nearest-first and
+/// includes the shell between the binary and its app, which is the part a user
+/// recognises: `claude.exe → zsh → login → Orca Agents`.
+public struct ProcessOrigin: Equatable, Sendable {
+    public let name: String
+    /// "app", "bin" or "system".
+    public let kind: String
+    public let chain: [String]
+    /// How many of the row's processes have this origin.
+    public let count: Int
+    /// Pids of the app ancestor that owns the visible surface. A terminal
+    /// binary has no windows of its own; the terminal app's window is what the
+    /// frost overlay must cover.
+    public let pids: [pid_t]
+
+    public init(name: String, kind: String, chain: [String], count: Int, pids: [pid_t] = []) {
+        self.name = name
+        self.kind = kind
+        self.chain = chain
+        self.count = count
+        self.pids = pids
+    }
+}
+
 public struct SampledApp: Identifiable, Equatable, Sendable {
     public let name: String
     /// Bundle id of the outermost `.app`, when the group belongs to one.
@@ -18,6 +44,9 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
     /// "unknown". Apps follow their main process; binary rows (no bundle) keep
     /// the aggregate eco/partial/full rule.
     public let core: String
+    /// Empty for app rows; binary rows list the ancestors that started them,
+    /// most common first.
+    public let origins: [ProcessOrigin]
 
     public var id: String { name }
 
@@ -32,7 +61,8 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
         pids: [pid_t],
         frozen: Bool,
         partial: Bool,
-        core: String
+        core: String,
+        origins: [ProcessOrigin] = []
     ) {
         self.name = name
         self.bundleId = bundleId
@@ -45,6 +75,7 @@ public struct SampledApp: Identifiable, Equatable, Sendable {
         self.frozen = frozen
         self.partial = partial
         self.core = core
+        self.origins = origins
     }
 }
 
@@ -124,6 +155,7 @@ public actor Sampler {
         /// the process a rule is really about; helper processes can put
         /// themselves into background QoS and no taskpolicy call lifts them.
         var mainPriority: Int32?
+        var origins: [ProcessOrigin] = []
     }
 
     private let listing: ProcessListing
@@ -178,8 +210,16 @@ public actor Sampler {
         let previous = self.previous
         let dt = previous.map { now.timeIntervalSince($0.date) } ?? 0
 
+        // Keep every record, including hidden system paths: a binary's parent
+        // chain runs through /bin/zsh, /usr/bin/login and friends, and those
+        // ancestors are exactly what the origin line needs to name.
+        var records: [pid_t: ProcessRecord] = [:]
         for pid in listing.allPids() where pid > 1 && !selfPids.contains(pid) {
-            guard let record = listing.record(for: pid), !record.path.isEmpty,
+            if let record = listing.record(for: pid) { records[pid] = record }
+        }
+
+        for (pid, record) in records {
+            guard !record.path.isEmpty,
                   let label = ProcessFilter.label(forPath: record.path)
             else { continue }
 
@@ -214,6 +254,84 @@ public actor Sampler {
             groups[label.name] = group
         }
 
+        // Binary rows: who started them. Only bin rows pay for the walk, and
+        // parent lookups are cached across every pid in this snapshot.
+        var parentCache: [pid_t: pid_t?] = [:]
+        func parentPid(of pid: pid_t) -> pid_t? {
+            if let cached = parentCache[pid] { return cached }
+            let value = listing.parent(of: pid)
+            parentCache[pid] = value
+            return value
+        }
+        func originName(for path: String) -> (String, String) {
+            if let label = ProcessFilter.label(forPath: path) {
+                return (label.name, label.kind.rawValue)
+            }
+            let base = (path as NSString).lastPathComponent
+            return (base.isEmpty ? "unknown" : base, "system")
+        }
+        func originChain(for pid: pid_t) -> (origin: String, kind: String, chain: [String], appPids: [pid_t]) {
+            var chain: [String] = []
+            var origin: (name: String, kind: String)?
+            var fallback: (name: String, kind: String)?
+            var originPids: [pid_t] = []
+            var fallbackPids: [pid_t] = []
+            var current = parentPid(of: pid)
+            var seen: Set<pid_t> = [pid]
+            for _ in 0 ..< 12 {
+                guard let parent = current else { break }
+                if parent <= 1 {
+                    chain.append("launchd")
+                    // A launcher binary such as cc-connect is a better answer
+                    // than "launchd"; only a direct launchd child says launchd.
+                    if fallback == nil { origin = ("launchd", "system") }
+                    break
+                }
+                guard !seen.contains(parent) else { break }
+                seen.insert(parent)
+                guard let record = records[parent] else { break }
+                let (name, kind) = originName(for: record.path)
+                chain.append(name)
+                if kind == "app" {
+                    origin = (name, kind)
+                    originPids.append(parent)
+                    break
+                }
+                if fallback == nil, name != "launchd" {
+                    fallback = (name, kind)
+                    fallbackPids.append(parent)
+                }
+                current = parentPid(of: parent)
+            }
+            if let origin { return (origin.name, origin.kind, chain, originPids) }
+            if let fallback { return (fallback.name, fallback.kind, chain, fallbackPids) }
+            return (chain.last ?? "unknown", "system", chain, [])
+        }
+        for name in groups.keys {
+            guard var group = groups[name], group.kind == "bin" else { continue }
+            var byOrigin: [String: (kind: String, chain: [String], count: Int, pids: Set<pid_t>)] = [:]
+            for pid in group.pids {
+                let result = originChain(for: pid)
+                var entry = byOrigin[result.origin] ?? (result.kind, result.chain, 0, [])
+                entry.count += 1
+                entry.pids.formUnion(result.appPids)
+                byOrigin[result.origin] = entry
+            }
+            group.origins = byOrigin.map { key, value in
+                ProcessOrigin(
+                    name: key,
+                    kind: value.kind,
+                    chain: value.chain,
+                    count: value.count,
+                    pids: value.pids.sorted()
+                )
+            }
+            .sorted {
+                $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name
+            }
+            groups[name] = group
+        }
+
         self.previous = (now, cpuByPid)
         let system = metrics.metrics()
         let totalRAMMB = max(1, system.totalRAMMB)
@@ -232,7 +350,8 @@ public actor Sampler {
                 pids: group.pids.sorted(),
                 frozen: group.stopped > 0 && group.stopped == group.total,
                 partial: group.stopped > 0 && group.stopped < group.total,
-                core: core
+                core: core,
+                origins: group.origins
             )
         }
         .sorted { $0.memMB > $1.memMB }

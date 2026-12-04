@@ -892,6 +892,179 @@ struct SamplerTests {
         #expect(snapshot.apps.first?.core == "partial")
     }
 
+    @Test("A binary row names the app behind its parent shell")
+    func binaryOriginAppBehindShell() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Users/someone/.local/bin/claude",
+                    footprintMB: 10, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                200: record(
+                    pid: 200,
+                    path: "/bin/zsh",
+                    footprintMB: 1, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                201: record(
+                    pid: 201,
+                    path: "/usr/bin/login",
+                    footprintMB: 1, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                300: record(
+                    pid: 300,
+                    path: "/Applications/Orca Agents.app/Contents/MacOS/Orca Agents",
+                    footprintMB: 100, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+            ],
+            parents: [100: 200, 200: 201, 201: 300, 300: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+
+        let snapshot = await sampler.snapshot()
+        let claude = snapshot.apps.first { $0.name == "claude" }
+
+        #expect(claude?.origins.first?.name == "Orca Agents")
+        #expect(claude?.origins.first?.kind == "app")
+        #expect(claude?.origins.first?.chain == ["zsh", "login", "Orca Agents"])
+        #expect(claude?.origins.first?.count == 1)
+        #expect(claude?.origins.first?.pids == [300])
+        // App rows are their own origin; they do not pay for a walk.
+        #expect(snapshot.apps.first { $0.name == "Orca Agents" }?.origins.isEmpty == true)
+    }
+
+    @Test("A launcher binary is a better origin than launchd")
+    func binaryOriginLauncher() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Users/someone/.local/bin/claude",
+                    footprintMB: 10, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                200: record(
+                    pid: 200,
+                    path: "/opt/homebrew/bin/cc-connect",
+                    footprintMB: 1, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+            ],
+            parents: [100: 200, 200: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+
+        let snapshot = await sampler.snapshot()
+        let claude = snapshot.apps.first { $0.name == "claude" }
+
+        #expect(claude?.origins.first?.name == "cc-connect")
+        #expect(claude?.origins.first?.kind == "bin")
+        #expect(claude?.origins.first?.chain == ["cc-connect", "launchd"])
+        #expect(claude?.origins.first?.pids == [200])
+    }
+
+    @Test("A daemon binary names launchd")
+    func binaryOriginDaemon() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/opt/homebrew/bin/node",
+                    footprintMB: 10, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+            ],
+            parents: [100: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+
+        let snapshot = await sampler.snapshot()
+        let node = snapshot.apps.first { $0.name == "node" }
+
+        #expect(node?.origins.first?.name == "launchd")
+        #expect(node?.origins.first?.kind == "system")
+        #expect(node?.origins.first?.chain == ["launchd"])
+        #expect(node?.origins.first?.pids.isEmpty == true)
+    }
+
+    @Test("A binary row groups its processes by starter")
+    func binaryOriginsGrouped() async {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let listing = FakeProcessListing(
+            records: [
+                100: record(
+                    pid: 100,
+                    path: "/Users/someone/.local/bin/claude",
+                    footprintMB: 10, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                101: record(
+                    pid: 101,
+                    path: "/Users/someone/.local/bin/claude",
+                    footprintMB: 10, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                200: record(
+                    pid: 200,
+                    path: "/bin/zsh",
+                    footprintMB: 1, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                201: record(
+                    pid: 201,
+                    path: "/bin/zsh",
+                    footprintMB: 1, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                300: record(
+                    pid: 300,
+                    path: "/Applications/Ghostty.app/Contents/MacOS/ghostty",
+                    footprintMB: 100, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+                400: record(
+                    pid: 400,
+                    path: "/Applications/Orca Agents.app/Contents/MacOS/Orca Agents",
+                    footprintMB: 100, cpuSeconds: 0, status: 2, priority: 31, started: start
+                ),
+            ],
+            parents: [100: 200, 101: 201, 200: 300, 201: 400, 300: 1, 400: 1]
+        )
+        let sampler = Sampler(
+            listing: listing,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { start },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+
+        let snapshot = await sampler.snapshot()
+        let claude = snapshot.apps.first { $0.name == "claude" }
+
+        #expect(claude?.processCount == 2)
+        #expect(claude?.origins.count == 2)
+        #expect(Set(claude?.origins.map(\.name) ?? []) == ["Ghostty", "Orca Agents"])
+        #expect(claude?.origins.allSatisfy { $0.count == 1 } == true)
+        #expect(Set(claude?.origins.flatMap(\.pids) ?? []) == [300, 400])
+    }
+
     @Test("Freezing our own process tree is refused")
     func selfProtection() async {
         let sampler = Sampler(
