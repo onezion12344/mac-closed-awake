@@ -79,6 +79,22 @@ public struct FreezeOutcome: Equatable, Sendable {
     }
 }
 
+public struct KillOutcome: Equatable, Sendable {
+    public let ok: Bool
+    /// Processes that were gone by the time the grace period ended.
+    public let terminated: Int
+    /// Processes that ignored SIGTERM and needed SIGKILL.
+    public let forced: Int
+    public let error: String?
+
+    public init(ok: Bool, terminated: Int, forced: Int, error: String? = nil) {
+        self.ok = ok
+        self.terminated = terminated
+        self.forced = forced
+        self.error = error
+    }
+}
+
 /// Samples memory and CPU directly through libproc. CPU is a delta between two
 /// cumulative readings (never `ps -o pcpu`, which is a lifetime average), and
 /// the first sample is flagged so the UI cannot present it as instantaneous.
@@ -115,6 +131,7 @@ public actor Sampler {
     private let clock: @Sendable () -> Date
     private let frozenURL: URL
     private let signaler: @Sendable ([pid_t], Int32) -> Int
+    private let sleeper: @Sendable (UInt64) async -> Void
     private let bundleMetadata: @Sendable (String) -> BundleMetadata
     private var previous: (date: Date, cpuByPid: [pid_t: UInt64])?
     private var frozen: [String: FrozenEntry]
@@ -129,6 +146,7 @@ public actor Sampler {
         frozenURL: URL = Sampler.defaultFrozenURL,
         clock: @escaping @Sendable () -> Date = { Date() },
         signaler: @escaping @Sendable ([pid_t], Int32) -> Int = { Sampler.signal($0, $1) },
+        sleeper: @escaping @Sendable (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) },
         bundleMetadata: @escaping @Sendable (String) -> BundleMetadata = { BundleIdentity.metadata(bundlePath: $0) },
         thawOnInit: Bool = true
     ) {
@@ -137,11 +155,16 @@ public actor Sampler {
         self.frozenURL = frozenURL
         self.clock = clock
         self.signaler = signaler
+        self.sleeper = sleeper
         self.bundleMetadata = bundleMetadata
         let loaded = Self.loadFrozen(from: frozenURL)
         self.frozen = loaded
         if thawOnInit, !loaded.isEmpty {
-            _ = signaler(loaded.values.flatMap(\.pids), SIGCONT)
+            // A record written by an older build may hold only the app's own
+            // processes; resume the whole tree so a frozen terminal session
+            // cannot survive a crash of this app.
+            let roots = loaded.values.flatMap(\.pids)
+            _ = signaler(Self.treePids(roots: roots, listing: listing), SIGCONT)
             self.frozen = [:]
             Self.saveFrozen([:], to: frozenURL)
         }
@@ -255,59 +278,235 @@ public actor Sampler {
         frozen.keys.sorted()
     }
 
+    /// Live pids whose executable maps to this row. The panel's snapshot can be
+    /// ten seconds old, and Chromium/Electron apps spawn helpers inside that
+    /// window; freeze must act on what exists now, not on what was on screen.
+    private func liveGroupPids(for name: String) -> [pid_t] {
+        let protected = SelfProtection.pids(listing: listing)
+        var pids: [pid_t] = []
+        for pid in listing.allPids() where pid > 1 && !protected.contains(pid) {
+            guard let record = listing.record(for: pid), !record.path.isEmpty,
+                  let label = ProcessFilter.label(forPath: record.path),
+                  label.name == name
+            else { continue }
+            pids.append(pid)
+        }
+        return pids.sorted()
+    }
+
+    /// The row's processes plus every descendant. A terminal session is
+    /// `claude → uv → python → shells`; stopping only the processes whose path
+    /// says `claude` leaves the session half-frozen, and resuming only those
+    /// leaves its children behind. The tree is what makes the operation whole.
+    private static func treePids(roots: [pid_t], listing: ProcessListing) -> [pid_t] {
+        let protected = SelfProtection.pids(listing: listing)
+        var children: [pid_t: [pid_t]] = [:]
+        for pid in listing.allPids() where pid > 1 && !protected.contains(pid) {
+            guard let parent = listing.parent(of: pid), parent > 1 else { continue }
+            children[parent, default: []].append(pid)
+        }
+        var seen = Set<pid_t>()
+        var queue: [pid_t] = []
+        for root in roots where root > 1 && !protected.contains(root) && !seen.contains(root) {
+            seen.insert(root)
+            queue.append(root)
+        }
+        while let pid = queue.popLast() {
+            for child in children[pid] ?? [] where !seen.contains(child) {
+                seen.insert(child)
+                queue.append(child)
+            }
+        }
+        return seen.sorted()
+    }
+
+    private func status(of pid: pid_t) -> Int32? {
+        listing.record(for: pid)?.status
+    }
+
     public func freeze(_ app: SampledApp) -> FreezeOutcome {
         guard Self.isPauseable(app.name) else {
             return FreezeOutcome(ok: false, procs: 0, error: "\(app.name) is protected")
         }
-        let pids = app.pids.filter { $0 > 1 }
-        guard !pids.isEmpty else {
+        let protected = SelfProtection.pids(listing: listing)
+        var roots = liveGroupPids(for: app.name)
+        if roots.isEmpty {
+            // libproc could not read the group (or a caller supplied pids with
+            // no listing); fall back to the snapshot. The protection check
+            // below still refuses the whole call if any of them is our own
+            // process or an ancestor.
+            roots = app.pids.filter { $0 > 1 }
+        }
+        guard !roots.isEmpty else {
             return FreezeOutcome(ok: false, procs: 0, error: "\(app.name) is not running")
         }
-        let protected = SelfProtection.pids(listing: listing)
-        guard pids.allSatisfy({ !protected.contains($0) }) else {
+        guard roots.allSatisfy({ !protected.contains($0) }) else {
             return FreezeOutcome(ok: false, procs: 0, error: "\(app.name) is protected")
         }
-        let signalled = signaler(pids, SIGSTOP)
-        // Never half-freeze: a group with one unsignalled member leaves a
-        // wedged UI next to a still-running helper. Undo what we stopped and
-        // report the app as untouched.
-        guard signalled == pids.count else {
-            if signalled > 0 { _ = signaler(pids, SIGCONT) }
+
+        var target = Set<pid_t>()
+        var stoppedByUs = Set<pid_t>()
+        var alreadyStopped = Set<pid_t>()
+        var converged = false
+        // Four passes: the first stops the live group, the next catches
+        // helpers spawned while the previous signal batch was in flight.
+        for round in 0 ..< 4 {
+            let live = liveGroupPids(for: app.name)
+            if !live.isEmpty { roots = live }
+            target = Set(Self.treePids(roots: roots, listing: listing))
+            // First pass signals every member, including pids libproc can no
+            // longer read (they are dead; kill is harmless). Later passes only
+            // chase members the kernel still reports as running. A pid with no
+            // record is treated as gone, not as a failure.
+            let pending: [pid_t]
+            if round == 0 {
+                alreadyStopped = Set(target.filter { status(of: $0) == 4 })
+                pending = Array(target)
+            } else {
+                pending = target.filter { (status(of: $0) ?? 4) != 4 }
+            }
+            if pending.isEmpty { converged = true; break }
+            _ = signaler(pending, SIGSTOP)
+            stoppedByUs.formUnion(pending)
+        }
+        if !converged {
+            let live = liveGroupPids(for: app.name)
+            if !live.isEmpty { roots = live }
+            target = Set(Self.treePids(roots: roots, listing: listing))
+            converged = target.allSatisfy { (status(of: $0) ?? 4) == 4 }
+        }
+        guard converged else {
+            // Never half-freeze: an app with one running helper next to a
+            // stopped UI is the wedged state this feature exists to avoid.
+            // Roll back only what this call stopped; a member that was already
+            // stopped before we began was not ours to resume.
+            _ = signaler(Array(stoppedByUs.subtracting(alreadyStopped)), SIGCONT)
             return FreezeOutcome(
                 ok: false,
                 procs: 0,
                 error: "could not freeze every part of \(app.name); nothing was frozen"
             )
         }
+        // Record every pid we aimed at. A pid that exited mid-freeze is
+        // harmless to SIGCONT later, and keeping it means a caller that
+        // supplied pids without a readable listing still gets a full record.
+        let recorded = target.sorted()
         frozen[app.name] = FrozenEntry(
-            pids: pids,
+            pids: recorded,
             at: Int64(clock().timeIntervalSince1970 * 1000),
             memMB: app.memMB
         )
         saveFrozen()
-        return FreezeOutcome(ok: true, procs: signalled)
+        return FreezeOutcome(ok: true, procs: recorded.count)
     }
 
     public func thaw(name: String, liveApps: [SampledApp]? = nil) -> FreezeOutcome {
         let recorded = frozen[name]?.pids ?? []
-        var pids = recorded
-        if let live = liveApps?.first(where: { $0.name == name }), !live.pids.isEmpty {
-            pids = live.pids
+        var known = Set(recorded)
+        known.formUnion(liveGroupPids(for: name))
+        if let live = liveApps?.first(where: { $0.name == name }) {
+            known.formUnion(live.pids)
         }
-        let signalled = signaler(pids, SIGCONT)
+        guard !known.isEmpty else {
+            frozen.removeValue(forKey: name)
+            saveFrozen()
+            return FreezeOutcome(ok: true, procs: 0)
+        }
+        // SIGCONT on a running process is harmless, so resume the whole tree
+        // rather than guessing which member was stopped. This is what un-wedges
+        // a terminal whose shell children were never in our record.
+        let all = Self.treePids(roots: Array(known), listing: listing)
+        let signalled = signaler(all, SIGCONT)
+
+        var stillStopped = all.filter { status(of: $0) == 4 }
+        if !stillStopped.isEmpty {
+            _ = signaler(stillStopped, SIGCONT)
+            stillStopped = stillStopped.filter { status(of: $0) == 4 }
+        }
+        guard stillStopped.isEmpty else {
+            // Keep the record: deleting it here is how a half-thawed app
+            // becomes unrecoverable, with no row left that can resume it.
+            return FreezeOutcome(
+                ok: false,
+                procs: signalled,
+                error: "\(stillStopped.count) process(es) in \(name) are still stopped"
+            )
+        }
         frozen.removeValue(forKey: name)
         saveFrozen()
-        return FreezeOutcome(ok: signalled > 0 || pids.isEmpty, procs: signalled)
+        return FreezeOutcome(ok: signalled > 0 || all.isEmpty, procs: signalled)
     }
 
     /// Quit path and pre-Nuclear. A frozen app left behind has no UI to thaw it.
-    public func thawAll() -> Int {
-        let pids = frozen.values.flatMap(\.pids)
-        let thawed = frozen.count
-        _ = signaler(pids, SIGCONT)
-        frozen.removeAll()
-        saveFrozen()
+    /// The panel also passes its snapshot, so a group stopped without a record
+    /// (a crash, another tool, a job-control stop) is resumed too.
+    public func thawAll(liveApps: [SampledApp]? = nil) -> Int {
+        var names = Set(frozen.keys)
+        if let liveApps {
+            for app in liveApps where app.frozen || app.partial {
+                names.insert(app.name)
+            }
+        }
+        var thawed = 0
+        for name in names {
+            if thaw(name: name, liveApps: liveApps).ok { thawed += 1 }
+        }
         return thawed
+    }
+
+    /// A lighter Activity Monitor force quit: SIGTERM first so the app can
+    /// flush and quit on its own, then SIGKILL only what is still alive after
+    /// the grace period. A frozen process is continued first — a stopped
+    /// process cannot act on SIGTERM.
+    public func kill(_ app: SampledApp, grace: TimeInterval = 2.0) async -> KillOutcome {
+        guard Self.isPauseable(app.name) else {
+            return KillOutcome(ok: false, terminated: 0, forced: 0, error: "\(app.name) is protected")
+        }
+        let protected = SelfProtection.pids(listing: listing)
+        var roots = liveGroupPids(for: app.name)
+        if roots.isEmpty {
+            roots = app.pids.filter { $0 > 1 }
+        }
+        guard !roots.isEmpty else {
+            frozen.removeValue(forKey: app.name)
+            saveFrozen()
+            return KillOutcome(ok: false, terminated: 0, forced: 0, error: "\(app.name) is not running")
+        }
+        guard roots.allSatisfy({ !protected.contains($0) }) else {
+            return KillOutcome(ok: false, terminated: 0, forced: 0, error: "\(app.name) is protected")
+        }
+        let initial = Set(Self.treePids(roots: roots, listing: listing))
+        let initialAlive = initial.filter { status(of: $0) != nil }
+
+        // A frozen app must be continued before SIGTERM can be delivered.
+        let stopped = initial.filter { status(of: $0) == 4 }
+        if !stopped.isEmpty { _ = signaler(Array(stopped), SIGCONT) }
+        if frozen.removeValue(forKey: app.name) != nil { saveFrozen() }
+
+        _ = signaler(roots, SIGTERM)
+
+        let deadline = clock().addingTimeInterval(max(0, grace))
+        while clock() < deadline {
+            if roots.allSatisfy({ status(of: $0) == nil }) { break }
+            await sleeper(100_000_000)
+        }
+
+        // Count what SIGTERM actually achieved before the force pass, so a
+        // process that needed SIGKILL is not reported as a clean exit.
+        let terminated = initialAlive.filter { status(of: $0) == nil }.count
+
+        // Force whatever is left: the current group (it may have respawned
+        // helpers), and anything that was part of the tree when we began.
+        var survivors = Set<pid_t>()
+        for pid in Self.treePids(roots: liveGroupPids(for: app.name), listing: listing)
+        where status(of: pid) != nil {
+            survivors.insert(pid)
+        }
+        for pid in initial where status(of: pid) != nil {
+            survivors.insert(pid)
+        }
+        let forced = survivors.isEmpty ? 0 : signaler(Array(survivors), SIGKILL)
+        return KillOutcome(ok: true, terminated: terminated, forced: forced)
     }
 
     // MARK: - Persistence
@@ -372,7 +571,9 @@ public actor Sampler {
     public static func signal(_ pids: [pid_t], _ signal: Int32) -> Int {
         var count = 0
         for pid in Set(pids) where pid > 1 {
-            if kill(pid, signal) == 0 { count += 1 }
+            // `Darwin.` because this actor now has a kill(_:) method, which
+            // would otherwise shadow the C function inside the type.
+            if Darwin.kill(pid, signal) == 0 { count += 1 }
         }
         return count
     }

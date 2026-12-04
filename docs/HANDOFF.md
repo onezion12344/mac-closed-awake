@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.2.0**, macOS 14+, 189 tests / 36 suites.
+**Current:** Native 2.0, version **2.3.0**, macOS 14+, 200 tests / 36 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links and the fixed Codex film are live. Remaining: a real-card smoke test and agent-native live-path verification.
 
@@ -92,7 +92,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.2.0`** with the native DMG (trial + agent-native beta); `releases/latest` now resolves to it.
+- **GitHub release `v2.3.0`** with the native DMG (whole-tree freeze/thaw + Kill); `releases/latest` now resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
@@ -122,7 +122,7 @@ with a 15 s artifact-settle delay.
 ## P1 — should follow
 
 - Monitor the live Stripe links and worker; document the refund flow.
-- Keep the `v2.2.0` release notes in sync when the film label fix or Stripe
+- Keep the `v2.3.0` release notes in sync when the film label fix or Stripe
   live links land.
 - Add a Chinese-caption or 9:16 cut of the film.
 - Update `docs/PITFALLS.md` with any new native-era failures.
@@ -178,4 +178,4 @@ on purpose; use the override for smoke tests.
 
 ---
 
-*Handoff written: 2026-12-04. Native 2.2.0.*
+*Handoff written: 2026-12-04. Native 2.3.0.*

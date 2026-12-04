@@ -5,12 +5,26 @@ struct MemoryTab: View {
     @EnvironmentObject private var state: AppState
     @State private var sort: SortMode = .memory
     @State private var query = ""
-    @State private var pendingFreeze: SampledApp?
+    @State private var pendingAction: PendingAction?
     @State private var tableWidth: CGFloat = 0
 
     private enum SortMode: String, CaseIterable {
         case memory = "By memory"
         case cpu = "By CPU"
+    }
+
+    /// One alert for both destructive actions. Two `.alert` modifiers on the
+    /// same view are not reliably presented together on macOS.
+    private enum PendingAction: Identifiable {
+        case freeze(SampledApp)
+        case kill(SampledApp)
+
+        var id: String {
+            switch self {
+            case .freeze(let app): return "freeze:\(app.name)"
+            case .kill(let app): return "kill:\(app.name)"
+            }
+        }
     }
 
     private struct TableWidthKey: PreferenceKey {
@@ -21,9 +35,16 @@ struct MemoryTab: View {
     }
 
     /// At the 640 pt window minimum the content column is only ~395 pt wide.
-    /// The process count is a nice-to-have; the app name is not, so the column
-    /// is dropped before the name is allowed to collapse.
+    /// The process count and core badge are nice-to-haves; the app name and the
+    /// Freeze/Kill actions are not, so those columns drop first.
     private var showsProcessCount: Bool { tableWidth >= 450 }
+    private var showsCore: Bool { tableWidth >= 450 }
+
+    /// Any row that is stopped, recorded or not. Thaw All must cover a partial
+    /// group whose record was lost; otherwise the row offers no way back.
+    private var hasStoppedRows: Bool {
+        (state.memory?.apps.contains { $0.frozen || $0.partial }) == true
+    }
 
     private var apps: [SampledApp] {
         guard let snapshot = state.memory else { return [] }
@@ -52,7 +73,7 @@ struct MemoryTab: View {
                 }
                 rows
                 thermalCard
-                Text("Freezing stops CPU immediately by sending SIGSTOP. It does not free RAM — the pages stay allocated and only go cold. Frozen apps are shown from kernel state and thawed automatically on quit.")
+                Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Thaw resumes the whole tree, and frozen apps are thawed automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -65,11 +86,11 @@ struct MemoryTab: View {
                     .font(Theme.label(11))
                     .foregroundStyle(Theme.muted)
                 Spacer()
-                Button("Thaw All") {
+                Button(state.frozenNames.isEmpty ? "Thaw All" : "Thaw All (\(state.frozenNames.count))") {
                     Task { await state.thawAll() }
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(state.frozenNames.isEmpty || state.busy.contains("memory"))
+                .disabled(!hasStoppedRows || state.busy.contains("memory"))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
@@ -77,20 +98,38 @@ struct MemoryTab: View {
             .overlay(Rectangle().fill(Theme.border).frame(height: 1), alignment: .top)
         }
         .alert(
-            "Freeze \(pendingFreeze?.name ?? "app")?",
+            pendingAction.map { action -> Text in
+                switch action {
+                case .freeze(let app): return Text("Freeze \(app.name)?")
+                case .kill(let app): return Text("Kill \(app.name)?")
+                }
+            } ?? Text(""),
             isPresented: Binding(
-                get: { pendingFreeze != nil },
-                set: { if !$0 { pendingFreeze = nil } }
+                get: { pendingAction != nil },
+                set: { if !$0 { pendingAction = nil } }
             ),
-            presenting: pendingFreeze
-        ) { app in
-            Button("Freeze", role: .destructive) {
-                pendingFreeze = nil
-                Task { await state.freeze(app) }
+            presenting: pendingAction
+        ) { action in
+            switch action {
+            case .freeze(let app):
+                Button("Freeze", role: .destructive) {
+                    pendingAction = nil
+                    Task { await state.freeze(app) }
+                }
+            case .kill(let app):
+                Button("Kill", role: .destructive) {
+                    pendingAction = nil
+                    Task { await state.kill(app) }
+                }
             }
-            Button("Cancel", role: .cancel) { pendingFreeze = nil }
-        } message: { app in
-            Text("Every process in \(app.name) gets SIGSTOP. An app that holds a shared resource can wedge while frozen — you can always thaw it here. Partial freezing is never attempted.")
+            Button("Cancel", role: .cancel) { pendingAction = nil }
+        } message: { action in
+            switch action {
+            case .freeze(let app):
+                Text("Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen; Thaw resumes the whole tree.")
+            case .kill(let app):
+                Text("Sends SIGTERM first so \(app.name) can quit cleanly, then SIGKILLs anything still running after two seconds. Unsaved work can be lost.")
+            }
         }
     }
 
@@ -170,13 +209,15 @@ struct MemoryTab: View {
         VStack(spacing: 0) {
             HStack {
                 Text("App").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Memory").frame(width: 80, alignment: .trailing)
-                Text("CPU").frame(width: 56, alignment: .trailing)
+                Text("Memory").frame(width: 74, alignment: .trailing)
+                Text("CPU").frame(width: 50, alignment: .trailing)
                 if showsProcessCount {
-                    Text("Procs").frame(width: 42, alignment: .trailing)
+                    Text("Procs").frame(width: 38, alignment: .trailing)
                 }
-                Text("Core").frame(width: 50, alignment: .trailing)
-                Text("").frame(width: 70)
+                if showsCore {
+                    Text("Core").frame(width: 42, alignment: .trailing)
+                }
+                Text("").frame(width: 110)
             }
             .font(Theme.label(10, weight: .semibold))
             .foregroundStyle(Theme.muted)
@@ -230,40 +271,68 @@ struct MemoryTab: View {
                             .font(Theme.label(9))
                             .foregroundStyle(Theme.muted)
                     }
-                    .frame(width: 80, alignment: .trailing)
+                    .frame(width: 74, alignment: .trailing)
 
                     Text(String(format: "%.1f%%", app.cpu))
                         .font(Theme.number(11))
                         .foregroundStyle(app.cpu >= 50 ? Theme.orange : Theme.text)
-                        .frame(width: 56, alignment: .trailing)
+                        .frame(width: 50, alignment: .trailing)
 
                     if showsProcessCount {
                         Text("\(app.processCount)")
                             .font(Theme.number(11))
                             .foregroundStyle(Theme.muted)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+
+                    if showsCore {
+                        Text(app.core)
+                            .font(Theme.label(10, weight: .medium))
+                            .foregroundStyle(app.core == "eco" ? Theme.teal : Theme.muted)
                             .frame(width: 42, alignment: .trailing)
                     }
 
-                    Text(app.core)
-                        .font(Theme.label(10, weight: .medium))
-                        .foregroundStyle(app.core == "eco" ? Theme.teal : Theme.muted)
-                        .frame(width: 50, alignment: .trailing)
-
-                    Button(app.frozen ? "Thaw" : "Freeze") {
-                        if app.frozen {
-                            Task { await state.thaw(name: app.name) }
-                        } else {
-                            pendingFreeze = app
+                    // A partial stop is still stopped: the primary action
+                    // must resume it. Offering "Freeze" here is how a stuck
+                    // terminal row had no way back.
+                    let stopped = app.frozen || app.partial
+                    HStack(spacing: 4) {
+                        Button(stopped ? "Thaw" : "Freeze") {
+                            if stopped {
+                                Task { await state.thaw(name: app.name) }
+                            } else {
+                                pendingAction = .freeze(app)
+                            }
                         }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .frame(width: 62)
+                        .disabled(
+                            state.busy.contains("memory")
+                                || (!stopped && !Sampler.isPauseable(app.name))
+                        )
+
+                        Button("Kill") {
+                            pendingAction = .kill(app)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .frame(width: 44)
+                        .disabled(
+                            state.busy.contains("memory")
+                                || !Sampler.isPauseable(app.name)
+                        )
                     }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .frame(width: 70)
-                    .disabled(
-                        state.busy.contains("memory")
-                            || (!app.frozen && !Sampler.isPauseable(app.name))
-                    )
+                    .frame(width: 110)
                 }
                 .padding(.vertical, 6)
+                .contextMenu {
+                    if app.partial {
+                        Button("Finish freeze") { pendingAction = .freeze(app) }
+                    }
+                    if app.frozen || app.partial {
+                        Button("Thaw") { Task { await state.thaw(name: app.name) } }
+                    }
+                    Button("Kill…") { pendingAction = .kill(app) }
+                }
             }
         }
         .padding(.horizontal, 12)

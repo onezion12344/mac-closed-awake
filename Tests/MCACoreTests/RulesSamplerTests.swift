@@ -27,6 +27,126 @@ private final class MutableProcessListing: ProcessListing, @unchecked Sendable {
     func parent(of pid: pid_t) -> pid_t? { parents[pid] }
 }
 
+/// A process table that behaves like the kernel for the signals the freeze
+/// and kill paths use: SIGSTOP sets SSTOP, SIGCONT clears it, SIGTERM removes
+/// the process unless it ignores the signal, SIGKILL always removes it. Tests
+/// can make a process refuse a signal to model an unkillable helper.
+private final class FakeKernel: ProcessListing, @unchecked Sendable {
+    struct Proc {
+        var path: String
+        var status: Int32 = 2
+        var priority: Int32 = 31
+        var footprintMB: UInt64 = 10
+        var cpuSeconds: Double = 0
+        var started: Date?
+        var parent: pid_t?
+        var ignoresTerm = false
+        var refusesStop = false
+        var refusesContinue = false
+    }
+
+    private let lock = NSLock()
+    private var procs: [pid_t: Proc]
+    private var recorded: [(pids: [pid_t], signal: Int32)] = []
+
+    init(_ procs: [pid_t: Proc]) { self.procs = procs }
+
+    func allPids() -> [pid_t] { lock.withLock { procs.keys.sorted() } }
+
+    func record(for pid: pid_t) -> ProcessRecord? {
+        lock.withLock {
+            guard let p = procs[pid] else { return nil }
+            return ProcessRecord(
+                pid: pid,
+                path: p.path,
+                footprintBytes: p.footprintMB * 1_048_576,
+                residentBytes: 0,
+                cpuTimeNanos: UInt64(p.cpuSeconds * 1_000_000_000),
+                status: p.status,
+                priority: p.priority,
+                startedAt: p.started
+            )
+        }
+    }
+
+    func parent(of pid: pid_t) -> pid_t? { lock.withLock { procs[pid]?.parent } }
+
+    @discardableResult
+    func apply(_ pids: [pid_t], _ signal: Int32) -> Int {
+        lock.withLock {
+            recorded.append((pids.sorted(), signal))
+            var count = 0
+            for pid in Set(pids) {
+                guard var p = procs[pid] else { continue }
+                switch signal {
+                case SIGSTOP:
+                    if p.refusesStop { continue }
+                    p.status = 4
+                    procs[pid] = p
+                    count += 1
+                case SIGCONT:
+                    if p.refusesContinue { continue }
+                    p.status = 2
+                    procs[pid] = p
+                    count += 1
+                case SIGTERM:
+                    if p.ignoresTerm { continue }
+                    procs.removeValue(forKey: pid)
+                    count += 1
+                case SIGKILL:
+                    procs.removeValue(forKey: pid)
+                    count += 1
+                default:
+                    break
+                }
+            }
+            return count
+        }
+    }
+
+    var signals: [(pids: [pid_t], signal: Int32)] { lock.withLock { recorded } }
+
+    func status(of pid: pid_t) -> Int32? { lock.withLock { procs[pid]?.status } }
+
+    func spawn(_ pid: pid_t, _ proc: Proc) {
+        lock.withLock { procs[pid] = proc }
+    }
+
+    func isAlive(_ pid: pid_t) -> Bool { lock.withLock { procs[pid] != nil } }
+}
+
+private func kernelProc(
+    _ path: String,
+    parent: pid_t? = nil,
+    status: Int32 = 2,
+    ignoresTerm: Bool = false,
+    refusesStop: Bool = false,
+    refusesContinue: Bool = false
+) -> FakeKernel.Proc {
+    FakeKernel.Proc(
+        path: path,
+        status: status,
+        started: Date(timeIntervalSince1970: 1_000_000),
+        parent: parent,
+        ignoresTerm: ignoresTerm,
+        refusesStop: refusesStop,
+        refusesContinue: refusesContinue
+    )
+}
+
+/// A mutable flag for signaler closures that need to fire once.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func take() -> Bool {
+        lock.withLock {
+            if value { return false }
+            value = true
+            return true
+        }
+    }
+}
+
 private struct FakeMetrics: SystemMetricsReading {
     func metrics() -> SystemMetrics {
         SystemMetrics(
@@ -163,6 +283,16 @@ private actor RecordingNotifier: SessionNotifying {
 private func temporaryDirectory() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("MCACoreTask3-\(UUID().uuidString)", isDirectory: true)
+}
+
+/// Write a frozen.json before the sampler exists. `saveFrozen` creates its
+/// directory on the first write; a fixture has to do that itself.
+private func writeFrozen(_ record: [String: [String: Any]], to url: URL) throws {
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try JSONSerialization.data(withJSONObject: record).write(to: url)
 }
 
 private func sampleApp(
@@ -777,20 +907,115 @@ struct SamplerTests {
         #expect(outcome.error == "Intruder is protected")
     }
 
-    @Test("A group that cannot be frozen whole is left untouched")
-    func partialFreezeRefused() async {
+    @Test("Freeze acts on the live group, not the panel's stale pid list")
+    func freezeUsesLiveGroup() async {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let signals = SignalRecorder()
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1),
+            101: kernelProc(
+                "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper",
+                parent: 100
+            ),
+        ])
         let sampler = Sampler(
-            listing: FakeProcessListing(),
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: dir.appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        // The row was rendered before pid 101 existed.
+        let outcome = await sampler.freeze(sampleApp("Foo", cpu: 1, pids: [100]))
+
+        #expect(outcome.ok)
+        #expect(outcome.procs == 2)
+        #expect(kernel.status(of: 100) == 4)
+        #expect(kernel.status(of: 101) == 4)
+        #expect(await sampler.frozenNames() == ["Foo"])
+    }
+
+    @Test("Freeze stops the app's whole child tree, not just its own path")
+    func freezeIncludesDescendants() async {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1),
+            101: kernelProc("/Users/someone/.local/bin/uv", parent: 100),
+            102: kernelProc("/bin/zsh", parent: 101),
+        ])
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: dir.appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.freeze(sampleApp("Foo", cpu: 1, pids: [100]))
+
+        #expect(outcome.ok)
+        #expect(outcome.procs == 3)
+        #expect(kernel.status(of: 101) == 4)
+        #expect(kernel.status(of: 102) == 4)
+        let record = await sampler.frozenNames()
+        #expect(record == ["Foo"])
+    }
+
+    @Test("Freeze catches a helper spawned while the signal batch is in flight")
+    func freezeConvergesOnSpawn() async {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1),
+            101: kernelProc("/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper", parent: 100),
+        ])
+        let once = Flag()
+        let sampler = Sampler(
+            listing: kernel,
             metrics: FakeMetrics(),
             frozenURL: dir.appendingPathComponent("frozen.json"),
             clock: { Date() },
             signaler: { pids, signal in
-                signals.record(pids: pids, signal: signal)
-                return signal == SIGSTOP ? max(0, pids.count - 1) : pids.count
+                if signal == SIGSTOP, once.take() {
+                    kernel.spawn(
+                        103,
+                        kernelProc("/Applications/Foo.app/Contents/Frameworks/Foo Helper 2.app/Contents/MacOS/Foo Helper 2", parent: 100)
+                    )
+                }
+                return kernel.apply(pids, signal)
             },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.freeze(sampleApp("Foo", cpu: 1, pids: [100, 101]))
+
+        #expect(outcome.ok)
+        #expect(outcome.procs == 3)
+        #expect(kernel.status(of: 103) == 4)
+    }
+
+    @Test("A group that cannot be frozen whole is left untouched")
+    func partialFreezeRefused() async {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1),
+            101: kernelProc(
+                "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper",
+                parent: 100,
+                refusesStop: true
+            ),
+        ])
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: dir.appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
             thawOnInit: false
         )
 
@@ -799,7 +1024,192 @@ struct SamplerTests {
         #expect(!outcome.ok)
         #expect(outcome.procs == 0)
         #expect(await sampler.frozenNames().isEmpty)
-        #expect(signals.calls.contains(SignalRecorder.Call(pids: [100, 101], signal: SIGCONT)))
+        // The pid that did stop was rolled back; the refusing one never moved.
+        #expect(kernel.status(of: 100) == 2)
+        #expect(kernel.status(of: 101) == 2)
+    }
+
+    @Test("Thaw resumes the union of the record, the live group, and the tree")
+    func thawUsesUnionAndTree() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frozenURL = dir.appendingPathComponent("frozen.json")
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1, status: 4),
+            101: kernelProc("/Users/someone/.local/bin/uv", parent: 100, status: 4),
+            102: kernelProc("/bin/zsh", parent: 101, status: 4),
+            103: kernelProc("/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper", parent: 100, status: 4),
+        ])
+        // The record is older than the helper and says nothing about the tree.
+        try writeFrozen(["Foo": ["pids": [100, 101], "at": 1, "memMB": 10]], to: frozenURL)
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: frozenURL,
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        // The panel's snapshot is stale and omits 103 as well.
+        let outcome = await sampler.thaw(name: "Foo", liveApps: [sampleApp("Foo", cpu: 1, pids: [100])])
+
+        #expect(outcome.ok)
+        #expect(kernel.status(of: 100) == 2)
+        #expect(kernel.status(of: 101) == 2)
+        #expect(kernel.status(of: 102) == 2)
+        #expect(kernel.status(of: 103) == 2)
+        #expect(await sampler.frozenNames().isEmpty)
+    }
+
+    @Test("Thaw keeps the record when a process is still stopped")
+    func thawKeepsRecordWhenStillStopped() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frozenURL = dir.appendingPathComponent("frozen.json")
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1, status: 4, refusesContinue: true),
+        ])
+        try writeFrozen(["Foo": ["pids": [100], "at": 1, "memMB": 10]], to: frozenURL)
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: frozenURL,
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.thaw(name: "Foo")
+
+        #expect(!outcome.ok)
+        #expect(await sampler.frozenNames() == ["Foo"])
+    }
+
+    @Test("Thaw resumes a partial group that has no record")
+    func thawPartialWithoutRecord() async {
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1, status: 4),
+            101: kernelProc("/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper", parent: 100),
+        ])
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+        let partial = SampledApp(
+            name: "Foo", kind: "app", memMB: 10, memPercent: 0.1, cpu: 0,
+            processCount: 2, pids: [100, 101], frozen: false, partial: true, core: "full"
+        )
+
+        let outcome = await sampler.thaw(name: "Foo", liveApps: [partial])
+
+        #expect(outcome.ok)
+        #expect(kernel.status(of: 100) == 2)
+        #expect(kernel.status(of: 101) == 2)
+    }
+
+    @Test("Kill sends SIGTERM first and only force-kills what survives")
+    func killTerminatesGracefully() async {
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1),
+            101: kernelProc(
+                "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/Foo Helper",
+                parent: 100,
+                ignoresTerm: true
+            ),
+        ])
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.kill(sampleApp("Foo", cpu: 1, pids: [100, 101]), grace: 0)
+
+        #expect(outcome.ok)
+        // 100 obeyed SIGTERM; 101 ignored it and needed SIGKILL.
+        #expect(outcome.terminated == 1)
+        #expect(outcome.forced == 1)
+        #expect(!kernel.isAlive(100))
+        #expect(!kernel.isAlive(101))
+        let nonContinue = kernel.signals.filter { $0.signal != SIGCONT }
+        #expect(nonContinue.first?.signal == SIGTERM)
+        #expect(nonContinue.first?.pids == [100, 101])
+        #expect(nonContinue.last?.signal == SIGKILL)
+        #expect(nonContinue.last?.pids == [101])
+    }
+
+    @Test("Kill force-kills an app that ignores SIGTERM")
+    func killForcesStubbornProcess() async {
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1, ignoresTerm: true),
+        ])
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.kill(sampleApp("Foo", cpu: 1, pids: [100]), grace: 0)
+
+        #expect(outcome.ok)
+        #expect(outcome.forced == 1)
+        #expect(!kernel.isAlive(100))
+        #expect(kernel.signals.contains { $0.signal == SIGKILL && $0.pids == [100] })
+    }
+
+    @Test("Kill continues a frozen app before sending SIGTERM")
+    func killContinuesFrozenFirst() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frozenURL = dir.appendingPathComponent("frozen.json")
+        let kernel = FakeKernel([
+            100: kernelProc("/Applications/Foo.app/Contents/MacOS/Foo", parent: 1, status: 4),
+        ])
+        try writeFrozen(["Foo": ["pids": [100], "at": 1, "memMB": 10]], to: frozenURL)
+        let sampler = Sampler(
+            listing: kernel,
+            metrics: FakeMetrics(),
+            frozenURL: frozenURL,
+            clock: { Date() },
+            signaler: { kernel.apply($0, $1) },
+            thawOnInit: false
+        )
+
+        let outcome = await sampler.kill(sampleApp("Foo", cpu: 1, pids: [100]), grace: 0)
+
+        #expect(outcome.ok)
+        #expect(!kernel.isAlive(100))
+        #expect(await sampler.frozenNames().isEmpty)
+        let signals = kernel.signals.map(\.signal)
+        let continueIndex = signals.firstIndex(of: SIGCONT)
+        let termIndex = signals.firstIndex(of: SIGTERM)
+        #expect(continueIndex != nil && termIndex != nil && continueIndex! < termIndex!)
+    }
+
+    @Test("Kill refuses to touch this app or its ancestors")
+    func killRefusesSelf() async {
+        let sampler = Sampler(
+            listing: FakeKernel([:]),
+            metrics: FakeMetrics(),
+            frozenURL: temporaryDirectory().appendingPathComponent("frozen.json"),
+            clock: { Date() },
+            signaler: { _, _ in 0 },
+            thawOnInit: false
+        )
+        let outcome = await sampler.kill(sampleApp("Intruder", cpu: 1, pids: [getpid()]), grace: 0)
+        #expect(!outcome.ok)
+        #expect(outcome.error == "Intruder is protected")
     }
 
     @Test("Freeze records the group, thaw signals it, init thaws leftovers")

@@ -462,12 +462,12 @@ final class AppState: ObservableObject {
         busy.insert("memory")
         defer { busy.remove("memory") }
         let outcome = await sampler.thaw(name: name, liveApps: memory?.apps)
-        // A failed SIGCONT means the pids are gone (the app quit while frozen)
-        // or the signal was refused. Either way the row disappears, so say why
-        // instead of letting the app vanish silently.
+        // The record is kept when a process is still stopped on purpose: a
+        // half-thawed app with no record is exactly the state that used to
+        // need the Terminal session killed by hand.
         if !outcome.ok {
             banner = Banner(
-                text: "Could not resume \(name): no running process answered. Its frozen record was cleared.",
+                text: outcome.error ?? "Could not resume \(name) completely. Try again, or use Kill.",
                 tone: .warning
             )
         }
@@ -478,7 +478,29 @@ final class AppState: ObservableObject {
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
-        _ = await sampler.thawAll()
+        // The snapshot lets Thaw All reach a partial group that has no record
+        // (another tool, a job-control stop, or a crash between signal and save).
+        _ = await sampler.thawAll(liveApps: memory?.apps)
+        await refreshMemory()
+    }
+
+    /// A lighter Activity Monitor force quit: SIGTERM first so the app can
+    /// flush and quit on its own, then SIGKILL only what survives the grace
+    /// period. Frozen processes are continued first.
+    func kill(_ app: SampledApp) async {
+        guard !busy.contains("memory") else { return }
+        busy.insert("memory")
+        defer { busy.remove("memory") }
+        let outcome = await sampler.kill(app)
+        if outcome.ok {
+            let forced = outcome.forced > 0 ? ", \(outcome.forced) force-killed" : ""
+            banner = Banner(
+                text: "Killed \(app.name) — \(outcome.terminated) process(es) exited\(forced).",
+                tone: .info
+            )
+        } else {
+            banner = Banner(text: outcome.error ?? "Could not kill \(app.name).", tone: .error)
+        }
         await refreshMemory()
     }
 
@@ -745,7 +767,8 @@ final class AppState: ObservableObject {
         }
         switch action(for: live) {
         case .stop:
-            _ = kill(live.pid, SIGTERM)
+            // Qualified: this type now has its own kill(_:) action.
+            _ = Darwin.kill(live.pid, SIGTERM)
         case .quit:
             NSRunningApplication(processIdentifier: live.pid)?.terminate()
         case .system:
