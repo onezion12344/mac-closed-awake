@@ -1,6 +1,23 @@
 # Copy to .dev.vars for `wrangler dev` (local testing).
-# Secrets for the deployed Worker are set via `wrangler secret put` — do NOT commit real values here.
-# Get your key pair:  node scripts/generate-activation.js --init
-MCA_PRIVATE_KEY=YOUR_ED25519_PKCS8_PRIVATE_KEY_PEM
-STRIPE_SECRET_KEY=YOUR_STRIPE_SECRET_KEY
-ADMIN_TOKEN=YOUR_LONG_RANDOM_ADMIN_TOKEN
+# Deployed secrets are set with `wrangler secret put` — never commit real values.
+# Generate a signing key pair:  node scripts/generate-activation.js --init
+# The public key must be pasted into license.js, worker/src/license.js and
+# Sources/MCACore/Licence.swift (scripts/sync-licence-key.js handles the last one).
+
+MCA_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_YOUR_ED25519_PRIVATE_KEY\n-----END PRIVATE KEY-----"
+
+# Paddle > Developer Tools > Notifications: copy the notification secret.
+PADDLE_WEBHOOK_SECRET=pdl_ntfset_REPLACE_WITH_WEBHOOK_SECRET
+
+# Paddle > Developer Tools > Authentication: server-side API key.
+PADDLE_API_KEY=pdl_sdbx_apikey_REPLACE_WITH_API_KEY
+
+# Long random string; only used for POST /admin/mint.
+ADMIN_TOKEN=REPLACE_WITH_LONG_RANDOM_TOKEN
+
+# none | resend | postmark
+EMAIL_PROVIDER=none
+EMAIL_FROM="MacClosedAwake <licenses@example.com>"
+RESEND_API_KEY=
+POSTMARK_SERVER_TOKEN=
+POSTMARK_MESSAGE_STREAM=outbound

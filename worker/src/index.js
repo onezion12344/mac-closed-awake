@@ -1,296 +1,264 @@
 /**
- * MacClosedAwake — license fulfillment Worker.
+ * MacClosedAwake license fulfillment Worker.
  *
  * Routes:
- *   GET  /health                  → { ok: true }
- *   GET  /verify-license?key=…    → public key verification (no secret needed)
- *   POST /generate-license        → { sessionId } after Stripe Checkout success
- *   POST /admin/mint              → { email, tier } with ADMIN_TOKEN (manual keys)
- *   GET  /success?session_id=…    → HTML page that POSTs /generate-license
+ *   GET  /health                 → { ok, service, paddle_env, email_provider }
+ *   GET  /verify?key=MCA-…       → verify a license token (public)
+ *   POST /verify                 → { key } same check (public)
+ *   POST /webhooks/paddle        → Paddle Billing webhook (transaction.completed)
+ *   POST /admin/mint             → manual key mint, Authorization: Bearer ADMIN_TOKEN
+ *   GET  /success                → small post-checkout page
  *
  * Secrets (wrangler secret put):
- *   MCA_PRIVATE_KEY   — Ed25519 private key (PKCS8 PEM, one line)
- *   STRIPE_SECRET_KEY — Stripe secret key used to confirm the Checkout session
- *   ADMIN_TOKEN       — shared secret for /admin/mint
+ *   MCA_PRIVATE_KEY            Ed25519 PKCS8 private key (PEM, newlines OK)
+ *   PADDLE_WEBHOOK_SECRET      Paddle notification secret
+ *   PADDLE_API_KEY             Paddle API key (to read the buyer email)
+ *   ADMIN_TOKEN                shared secret for /admin/mint
+ *   RESEND_API_KEY             when EMAIL_PROVIDER=resend
+ *   POSTMARK_SERVER_TOKEN      when EMAIL_PROVIDER=postmark
+ *
+ * Vars (wrangler.jsonc):
+ *   PADDLE_ENV, PRICE_ID_PRO, PRICE_ID_LIFETIME, EMAIL_PROVIDER, EMAIL_FROM
+ *
+ * The private key is never committed and never leaves the Worker.
  */
+import { mintLicense, verifyLicense } from './license.js';
+import {
+  fetchPaddleCustomerEmail,
+  planForTransaction,
+  transactionId,
+  verifyPaddleSignature,
+} from './paddle.js';
+import { sendLicenseEmail } from './email.js';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url)
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Content-Type': 'application/json',
-    }
+    const url = new URL(request.url);
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: corsHeaders })
+      return new Response(null, { headers: CORS });
     }
 
-    if (url.pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders })
+    if (url.pathname === '/health' && request.method === 'GET') {
+      return json({
+        ok: true,
+        service: 'mca-license',
+        paddle_env: env.PADDLE_ENV || 'sandbox',
+        email_provider: String(env.EMAIL_PROVIDER || 'none').toLowerCase(),
+      });
     }
 
-    // GET /verify-license?key=…  — signature check only (public key embedded)
-    if (url.pathname === '/verify-license' && request.method === 'GET') {
-      try {
-        const key = url.searchParams.get('key')
-        if (!key) return new Response(JSON.stringify({ valid: false }), { headers: corsHeaders })
-        const parsed = parseKey(key)
-        if (!parsed) return new Response(JSON.stringify({ valid: false }), { headers: corsHeaders })
-        return new Response(JSON.stringify({ valid: true, email: parsed.email, tier: parsed.tier, ts: parsed.ts }), { headers: corsHeaders })
-      } catch (err) {
-        return new Response(JSON.stringify({ valid: false, error: err.message }), { headers: corsHeaders })
-      }
+    if (url.pathname === '/verify') {
+      const key =
+        request.method === 'GET'
+          ? url.searchParams.get('key')
+          : (await safeJson(request))?.key;
+      const result = await verifyLicense(key, { graceDays: 7 });
+      return json(publicResult(result), result.valid ? 200 : 400);
     }
 
-    // POST /generate-license — called from the success page after Stripe Checkout.
-    // Verifies the session is actually paid, then mints the key.
-    if (url.pathname === '/generate-license' && request.method === 'POST') {
-      try {
-        const body = await request.json()
-        const { sessionId } = body
-        if (!sessionId) {
-          return new Response(JSON.stringify({ error: 'Missing sessionId' }), { status: 400, headers: corsHeaders })
-        }
-
-        // Confirm with Stripe that this session was really paid.
-        const session = await stripeRetrieve(env, sessionId)
-        if (!session || session.payment_status !== 'paid') {
-          return new Response(JSON.stringify({ error: 'Payment not confirmed' }), { status: 402, headers: corsHeaders })
-        }
-
-        // Email comes from the customer object, not a query param the user can fake.
-        const email = (session.customer_details && session.customer_details.email) || ''
-        if (!email) {
-          return new Response(JSON.stringify({ error: 'No email on Stripe session' }), { status: 400, headers: corsHeaders })
-        }
-
-        // How many codes did they buy? A normal Lifetime link has quantity 1;
-        // the "friend 2-pack" link sets quantity 2 and mints two keys.
-        const lineItems = (session.line_items && session.line_items.data) || []
-        const quantity = lineItems.reduce((sum, li) => sum + (li.quantity || 1), 0) || 1
-        const count = Math.min(quantity, 10) // sanity cap
-
-        const licenseKeys = []
-        for (let i = 0; i < count; i++) {
-          licenseKeys.push(await mintKey(env, { email, tier: 'lifetime', seq: i }))
-        }
-
-        return new Response(
-          JSON.stringify({ licenseKeys, email, tier: 'lifetime', count }),
-          { headers: corsHeaders }
-        )
-      } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: corsHeaders })
-      }
+    if (url.pathname === '/webhooks/paddle' && request.method === 'POST') {
+      return handlePaddleWebhook(request, env);
     }
 
-    // POST /admin/mint — manual key issuance (owner only). Send:
-    //   { "email": "you@x.com", "tier": "lifetime" }
-    // with header  Authorization: Bearer <ADMIN_TOKEN>
     if (url.pathname === '/admin/mint' && request.method === 'POST') {
-      const auth = request.headers.get('Authorization') || ''
-      if (auth !== `Bearer ${env.ADMIN_TOKEN}`) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: corsHeaders })
-      }
-      try {
-        const body = await request.json()
-        const { email, tier = 'lifetime' } = body
-        if (!email || !email.includes('@')) {
-          return new Response(JSON.stringify({ error: 'Invalid email' }), { status: 400, headers: corsHeaders })
-        }
-        const licenseKey = await mintKey(env, { email, tier })
-        return new Response(JSON.stringify({ licenseKey, email, tier }), { headers: corsHeaders })
-      } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: corsHeaders })
-      }
+      return handleAdminMint(request, env);
     }
 
-    // GET /success?session_id=… — payment-success landing page
     if (url.pathname === '/success' && request.method === 'GET') {
-      const sessionId = url.searchParams.get('session_id')
-      if (!sessionId) return new Response('Missing session_id', { status: 400 })
-      return new Response(successPageHtml(sessionId), { headers: { 'Content-Type': 'text/html' } })
+      return new Response(successPage(), {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
     }
 
-    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404, headers: corsHeaders })
+    return json({ error: 'Not found' }, 404);
   },
-}
+};
 
-// ─── Stripe ──────────────────────────────────────────────────────────────────
-
-async function stripeRetrieve(env, sessionId) {
-  const res = await fetch(
-    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}` +
-      `?expand[]=line_items`,
-    {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-    }
-  )
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Stripe API ${res.status}: ${text.slice(0, 200)}`)
+async function handlePaddleWebhook(request, env) {
+  if (!env.PADDLE_WEBHOOK_SECRET) {
+    return json({ error: 'Worker missing PADDLE_WEBHOOK_SECRET' }, 500);
   }
-  return res.json()
+
+  const rawBody = await request.text();
+  const signature = request.headers.get('Paddle-Signature');
+  const check = await verifyPaddleSignature(
+    rawBody,
+    signature,
+    env.PADDLE_WEBHOOK_SECRET
+  );
+  if (!check.valid) {
+    return json({ error: check.reason }, 401);
+  }
+
+  let event;
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    return json({ error: 'Invalid JSON' }, 400);
+  }
+
+  if (event.event_type !== 'transaction.completed') {
+    return json({ ok: true, ignored: event.event_type || 'unknown' });
+  }
+
+  const transaction = event.data || {};
+  const plan = planForTransaction(transaction, env);
+  if (!plan) {
+    // A missed key = a paid customer with no license. Fail loudly so Paddle
+    // retries after the owner fixes PRICE_ID_PRO / PRICE_ID_LIFETIME.
+    console.error('[license] unknown price on transaction', transactionId(transaction));
+    return json({ error: 'Unknown price ID — check PRICE_ID_PRO / PRICE_ID_LIFETIME' }, 500);
+  }
+
+  let email;
+  try {
+    email = await fetchPaddleCustomerEmail(env, transaction.customer_id, transaction.custom_data);
+  } catch (error) {
+    console.error('[license] customer lookup failed', error);
+    return json({ error: 'Could not read the buyer email' }, 500);
+  }
+  if (!email) {
+    return json({ error: 'No buyer email on the transaction' }, 500);
+  }
+
+  const id = transactionId(transaction) || event.event_id;
+  if (!id) {
+    return json({ error: 'Transaction has no id' }, 500);
+  }
+
+  try {
+    const record = await getOrMint(env, `license:${id}`, { email, plan });
+    if (!record.emailed) {
+      await sendLicenseEmail(env, {
+        to: email,
+        licenseKey: record.licenseKey,
+        plan,
+        updatesUntil: record.payload.updates_until,
+        transactionId: id,
+      });
+      record.emailed = true;
+      await putRecord(env, `license:${id}`, record);
+    }
+    return json({ ok: true, plan, email: maskEmail(email) });
+  } catch (error) {
+    console.error('[license] fulfillment failed', error);
+    return json({ error: error.message || 'Fulfillment failed' }, 500);
+  }
 }
 
-// ─── Key minting ─────────────────────────────────────────────────────────────
+async function handleAdminMint(request, env) {
+  if (!env.ADMIN_TOKEN) {
+    return json({ error: 'Worker missing ADMIN_TOKEN' }, 503);
+  }
+  const auth = request.headers.get('Authorization') || '';
+  if (auth !== `Bearer ${env.ADMIN_TOKEN}`) {
+    return json({ error: 'Unauthorized' }, 401);
+  }
+  if (!env.MCA_PRIVATE_KEY) {
+    return json({ error: 'Worker missing MCA_PRIVATE_KEY' }, 500);
+  }
 
-// seq keeps two keys minted in the same millisecond distinct — the "2-pack"
-// friend deal must hand out two different codes.
-async function mintKey(env, { email, tier, seq }) {
-  const privateKey = env.MCA_PRIVATE_KEY
-  if (!privateKey) throw new Error('Server misconfigured (missing MCA_PRIVATE_KEY)')
+  const body = await safeJson(request);
+  const email = body?.email;
+  const plan = body?.plan || body?.tier;
+  if (!email || !String(email).includes('@')) {
+    return json({ error: 'Invalid email' }, 400);
+  }
+  if (plan !== 'pro' && plan !== 'lifetime') {
+    return json({ error: 'plan must be "pro" or "lifetime"' }, 400);
+  }
 
-  const payload = JSON.stringify({ email, tier, ts: Date.now(), seq: seq || 0 })
-  const payloadB64 = btoa(payload)
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
-
-  const privateKeyCrypto = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToArrayBuffer(privateKey),
-    { name: 'Ed25519' },
-    false,
-    ['sign']
-  )
-
-  const signature = await crypto.subtle.sign(
-    'Ed25519',
-    privateKeyCrypto,
-    new TextEncoder().encode(payloadB64)
-  )
-
-  const signatureB64 = arrayBufferToBase64Url(signature)
-  return 'MCA-' + payloadB64 + '.' + signatureB64
+  try {
+    const license = await mintLicense(env.MCA_PRIVATE_KEY, { email, plan });
+    return json({
+      licenseKey: license.licenseKey,
+      email,
+      plan,
+      updates_until: license.payload.updates_until,
+    });
+  } catch (error) {
+    return json({ error: error.message || 'Mint failed' }, 500);
+  }
 }
 
-// ─── Key parsing (shared by /verify-license) ─────────────────────────────────
+async function getOrMint(env, key, { email, plan }) {
+  if (!env.MCA_PRIVATE_KEY) throw new Error('Worker missing MCA_PRIVATE_KEY');
 
-function parseKey(key) {
-  if (!key.startsWith('MCA-')) return null
-  const body = key.slice(4)
-  const dotIndex = body.indexOf('.')
-  if (dotIndex === -1) return null
-  const payloadB64 = body.slice(0, dotIndex)
-  const signatureB64 = body.slice(dotIndex + 1)
-  if (!payloadB64 || !signatureB64) return null
+  const existing = await getRecord(env, key);
+  if (existing && existing.licenseKey) return existing;
 
-  const b64 = payloadB64.replace(/-/g, '+').replace(/_/g, '/')
-  const binary = atob(b64)
-  const payload = JSON.parse(binary)
-  return { email: payload.email, tier: payload.tier, ts: payload.ts }
+  const license = await mintLicense(env.MCA_PRIVATE_KEY, { email, plan });
+  const record = { ...license, emailed: false };
+  await putRecord(env, key, record);
+  return record;
 }
 
-// ─── Crypto helpers ──────────────────────────────────────────────────────────
-
-function pemToArrayBuffer(pem) {
-  const b64 = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, '')
-    .replace(/-----END PRIVATE KEY-----/, '')
-    .replace(/\s/g, '')
-  const binary = atob(b64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes.buffer
+async function getRecord(env, key) {
+  if (!env.LICENSE_KV) return null;
+  try {
+    return await env.LICENSE_KV.get(key, 'json');
+  } catch (error) {
+    console.error('[license] KV read failed', error);
+    return null;
+  }
 }
 
-function arrayBufferToBase64Url(buffer) {
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
+async function putRecord(env, key, record) {
+  if (!env.LICENSE_KV) return;
+  try {
+    await env.LICENSE_KV.put(key, JSON.stringify(record), {
+      expirationTtl: 60 * 60 * 24 * 90,
+    });
+  } catch (error) {
+    console.error('[license] KV write failed', error);
+  }
 }
 
-// ─── Success page ────────────────────────────────────────────────────────────
+function publicResult(result) {
+  if (!result.valid) return { valid: false, reason: result.reason };
+  return {
+    valid: true,
+    email: result.email,
+    plan: result.plan,
+    issued_at: result.issuedAt,
+    updates_until: result.updatesUntil,
+    updates_valid: result.updatesValid,
+  };
+}
 
-function successPageHtml(sessionId) {
-  return '<!DOCTYPE html>\n' +
-    '<html lang="en">\n' +
-    '<head>\n' +
-    '<meta charset="UTF-8">\n' +
-    '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
-    '<title>MacClosedAwake - Activate</title>\n' +
-    '<style>\n' +
-    '  body { font-family: -apple-system, "SF Pro", "PingFang SC", sans-serif; background: #0d1b2a; color: #f5eeda; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }\n' +
-    '  .card { background: #162236; border: 1px solid #1e3050; border-radius: 18px; padding: 40px; max-width: 420px; width: 90%; text-align: center; }\n' +
-    '  h1 { font-size: 20px; margin-bottom: 8px; }\n' +
-    '  .emoji { font-size: 40px; margin-bottom: 12px; }\n' +
-    '  p { color: #8a9ab0; font-size: 13px; line-height: 1.6; margin-bottom: 20px; }\n' +
-    '  .key-box { background: #0d1b2a; border: 1px solid #1e3050; border-radius: 10px; padding: 14px; font-family: "SF Mono", monospace; font-size: 13px; word-break: break-all; color: #3a8a8a; margin-bottom: 16px; user-select: all; }\n' +
-    '  .btn { display: inline-block; padding: 12px 24px; border-radius: 10px; border: none; background: linear-gradient(135deg, #f0c04a, #e8935a); color: #0d1b2a; font-weight: 600; font-size: 14px; cursor: pointer; }\n' +
-    '  .btn:hover { opacity: 0.9; }\n' +
-    '  .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid #1e3050; border-top-color: #3a8a8a; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 8px; }\n' +
-    '  @keyframes spin { to { transform: rotate(360deg); } }\n' +
-    '</style>\n' +
-    '</head>\n' +
-    '<body>\n' +
-    '<div class="card">\n' +
-    '  <div class="emoji">&#x2714;</div>\n' +
-    '  <h1>Payment Confirmed!</h1>\n' +
-    '  <p>Your license key will appear below. Copy it into MacClosedAwake to activate Pro.</p>\n' +
-    '  <div id="keyArea"><div class="spinner"></div> Generating your license key...</div>\n' +
-    '  <div id="error" style="color:#e8935a;font-size:12px;margin-top:12px;display:none"></div>\n' +
-    '</div>\n' +
-    '<script>\n' +
-    '  (function() {\n' +
-    '    var params = new URLSearchParams(location.search);\n' +
-    '    var sessionId = params.get("session_id");\n' +
-    '    var keyArea = document.getElementById("keyArea");\n' +
-    '    var errEl = document.getElementById("error");\n' +
-    '\n' +
-    '    if (!sessionId) {\n' +
-    '      keyArea.innerHTML = "<p style=color:#e8935a>Missing payment session. Contact support.</p>";\n' +
-    '      return;\n' +
-    '    }\n' +
-    '\n' +
-    '    fetch("/generate-license", {\n' +
-    '      method: "POST",\n' +
-    '      headers: { "Content-Type": "application/json" },\n' +
-    '      body: JSON.stringify({ sessionId: sessionId })\n' +
-    '    })\n' +
-    '    .then(function(r) { return r.json(); })\n' +
-    '    .then(function(data) {\n' +
-    '      var keys = data.licenseKeys || (data.licenseKey ? [data.licenseKey] : []);\n' +
-    '      if (keys.length) {\n' +
-    '        keyArea.innerHTML = "";\n' +
-    '        keys.forEach(function(key, i) {\n' +
-    '          if (keys.length > 1) {\n' +
-    '            var who = document.createElement("p");\n' +
-    '            who.textContent = (i === 0 ? "Yours" : "For your friend") + " — code " + (i + 1) + " of " + keys.length;\n' +
-    '            who.style.cssText = "color:#8a9ab0;font-size:12px;margin:8px 0 4px;";\n' +
-    '            keyArea.appendChild(who);\n' +
-    '          }\n' +
-    '          var keyDiv = document.createElement("div");\n' +
-    '          keyDiv.className = "key-box";\n' +
-    '          keyDiv.textContent = key;\n' +
-    '          var btn = document.createElement("button");\n' +
-    '          btn.className = "btn";\n' +
-    '          btn.textContent = "Copy";\n' +
-    '          btn.onclick = function() {\n' +
-    '            navigator.clipboard.writeText(key);\n' +
-    '            btn.textContent = "Copied!";\n' +
-    '          };\n' +
-    '          var row = document.createElement("div");\n' +
-    '          row.appendChild(keyDiv);\n' +
-    '          row.appendChild(btn);\n' +
-    '          keyArea.appendChild(row);\n' +
-    '        });\n' +
-    '      } else {\n' +
-    '        errEl.style.display = "block";\n' +
-    '        errEl.textContent = data.error || "Failed to generate key";\n' +
-    '      }\n' +
-    '    })\n' +
-    '    .catch(function(e) {\n' +
-    '      errEl.style.display = "block";\n' +
-    '      errEl.textContent = "Network error: " + e.message;\n' +
-    '    });\n' +
-    '  })();\n' +
-    '</script>\n' +
-    '</body>\n' +
-    '</html>'
+async function safeJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json' },
+  });
+}
+
+function maskEmail(email) {
+  const [user, domain] = String(email).split('@');
+  if (!domain) return '***';
+  const visible = user.slice(0, 2);
+  return `${visible}${'*'.repeat(Math.max(1, user.length - 2))}@${domain}`;
+}
+
+function successPage() {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Payment received — MacClosedAwake</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1b2a;color:#f5eeda;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}.c{max-width:480px;padding:32px;border:1px solid #1e3050;border-radius:18px;background:#162236}.p{color:#8a9ab0;font-size:14px;line-height:1.6}a{color:#3a8a8a}</style></head>
+<body><div class="c"><h1>Payment received</h1><p class="p">Your license code is on its way to the email address used at checkout. Open MacClosedAwake → Settings → Licence, paste the code and press Activate.</p><p class="p">Nothing after a few minutes? Check spam, then <a href="https://github.com/onezion12344/mac-closed-awake/issues">open an issue</a> with your Paddle order number — never post the license code.</p></div></body></html>`;
 }

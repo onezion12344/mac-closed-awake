@@ -4,6 +4,16 @@
   "compatibility_date": "2026-08-05",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "ENV": "production"
+    "PADDLE_ENV": "sandbox",
+    "PRICE_ID_PRO": "pri_REPLACE_WITH_PRO_PRICE_ID",
+    "PRICE_ID_LIFETIME": "pri_REPLACE_WITH_LIFETIME_PRICE_ID",
+    "EMAIL_PROVIDER": "none",
+    "EMAIL_FROM": "MacClosedAwake <licenses@example.com>"
+  },
+  "observability": {
+    "enabled": true
   }
+  // Optional: bind a KV namespace to make Paddle webhook retries idempotent.
+  // Create it with `wrangler kv namespace create LICENSE_KV`, then uncomment:
+  // "kv_namespaces": [{ "binding": "LICENSE_KV", "id": "<namespace-id>" }]
 }
