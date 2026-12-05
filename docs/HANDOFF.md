@@ -5,8 +5,10 @@ the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
 **Current:** Native 2.0, version **2.14.0**, macOS 14+, 221 tests / 39 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
-**Status:** shipping; live Stripe links, the fixed Codex film, and agent-declared
-workload budgets are live. Remaining: a real-card smoke test.
+**Status:** shipping; the Paddle checkout and license flow are built in unmerged
+PRs (sandbox placeholders, no Paddle account yet); the landing page's old Stripe
+links are removed. Remaining: create the Paddle account, run a sandbox purchase,
+then switch to live. See `README.md#monetization-setup-owner`.
 
 Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
 root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
@@ -63,13 +65,13 @@ Other interfaces:
 | `scripts/test.sh` | Swift Testing with the 2026 CLT workaround |
 | `scripts/build-app.sh` | release `.app`, helper bundled, ad-hoc signed |
 | `scripts/package-dmg.sh` | DMG + SHA-256 |
-| `scripts/set-stripe-links.py` | atomic live-link swap, refuses test links |
-| `landing/` | public site, 48 s film, poster, Core still |
-| `worker/` | optional Cloudflare Worker for Stripe key fulfillment |
+| `scripts/generate-activation.js` | manual Pro/Lifetime `MCA-…` mint |
+| `landing/` | public site, 48 s film, poster, Core still, Paddle checkout config |
+| `worker/` | Cloudflare Worker: Paddle webhook → Ed25519 license → email |
 | `docs/NATIVE-2.0.md` | native rewrite rationale and limits |
 | `docs/agent-native-rules.md` | agent-native design (core shipped, UI pending) |
 | `docs/PITFALLS.md` | earned bugs/fixes; Electron-era entries marked historical |
-| `docs/DECISIONS.md` | ADRs; ADR-003/004/006 are Electron-era, ADR-006's Stripe path remains |
+| `docs/DECISIONS.md` | ADRs; ADR-003/004/006 are Electron-era; the Stripe path is superseded by Paddle |
 
 ---
 
@@ -97,7 +99,8 @@ with a 15 s artifact-settle delay.
 - Landing page, 48-second film, Core section, pricing/trial banner.
 - **GitHub release `v2.14.0`** with the native DMG (agent-declared workload
   budgets + the Scheduler Flow design note); `releases/latest` resolves to it.
-- Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
+- Paddle checkout and the `mca-license` Worker are built in unmerged PRs with
+  sandbox placeholders; no Paddle account exists yet, so no purchase has run.
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
 - Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
@@ -116,10 +119,9 @@ with a 15 s artifact-settle delay.
 
 ## P0 — before calling the launch complete
 
-1. **Live Stripe checkout — wired, needs a real-card smoke test.** The three
-   live links and the `mca-license` worker are in place; no live charge was run.
-   Buy the lowest-value SKU with a real card, confirm the key, refund, and
-   check the worker success page.
+1. **Paddle checkout — built, blocked on the account.** Create the Paddle
+   account, fill the sandbox price IDs/client token, deploy the Worker, and run
+   a sandbox purchase through email → paste code → Activate. Then go live.
 2. **Final film label — fixed and live.** The 41 s frame reads “Codex”; the
    live film is SHA `34ba43d0…` (13,526,914 bytes). The poster at 15.5 s is unchanged.
 3. **Agent-native live path — verified 2026-12-06.** A real `claude`-named
@@ -130,8 +132,8 @@ with a 15 s artifact-settle delay.
 
 ## P1 — should follow
 
-- Monitor the live Stripe links and worker; document the refund flow.
-- Keep the `v2.4.1` release notes in sync when the film label fix or Stripe
+- Monitor the Paddle webhook and Worker; document the refund flow.
+- Keep the `v2.4.1` release notes in sync when the film label fix or Paddle
   live links land.
 - Add a Chinese-caption or 9:16 cut of the film.
 - Update `docs/PITFALLS.md` with any new native-era failures.
@@ -142,7 +144,7 @@ with a 15 s artifact-settle delay.
 - Per-subagent control; session-level CPU/memory display.
 - Linux `agent-run` wrapper from `docs/LINUX-SCHEDULER.md`; `maxConcurrent` is
   hard there via cgroups/flock, advisory on macOS.
-- Refund/revocation runbook for Stripe.
+- Refund/revocation runbook for Paddle.
 
 ---
 
