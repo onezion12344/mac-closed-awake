@@ -79,6 +79,10 @@ public struct AppConfig: Codable, Equatable {
     public var agentNativeRules: Bool = false
     public var animationPolicy: String = "strict"
     public var batteryProtect: Bool = true
+    /// Send low-battery notifications while a session is active.
+    public var batteryNotify: Bool = true
+    /// Extra early-warning thresholds; the 2% critical alert is always sent.
+    public var batteryWarnPercents: [Int] = [3]
     public var forceSleep: Bool = false
     /// How the ice layer looks over a frozen app. `.off` keeps freezing
     /// silent; `.frost` is the full crystals-and-cracks layer; `.edge` keeps
@@ -121,7 +125,8 @@ public struct AppConfig: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case agentNativeRules
-        case animationPolicy, batteryProtect, forceSleep, frostOverlay, frostEffect,
+        case animationPolicy, batteryProtect, batteryNotify, batteryWarnPercents,
+             forceSleep, frostOverlay, frostEffect,
              frostVisibility, frostAnimation, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, pinWindow, sleepGrace, thermalGuard, totalDuration,
@@ -133,6 +138,8 @@ public struct AppConfig: Codable, Equatable {
         agentNativeRules = try known.decodeIfPresent(Bool.self, forKey: .agentNativeRules) ?? false
         animationPolicy = try known.decodeIfPresent(String.self, forKey: .animationPolicy) ?? "strict"
         batteryProtect = try known.decodeIfPresent(Bool.self, forKey: .batteryProtect) ?? true
+        batteryNotify = try known.decodeIfPresent(Bool.self, forKey: .batteryNotify) ?? true
+        batteryWarnPercents = try known.decodeIfPresent([Int].self, forKey: .batteryWarnPercents) ?? [3]
         forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
         // Migrate the old boolean to the effect enum: false meant no overlay.
         let legacyOverlay = try known.decodeIfPresent(Bool.self, forKey: .frostOverlay)
@@ -173,6 +180,8 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(agentNativeRules, forKey: AnyCodingKey("agentNativeRules"))
         try c.encode(animationPolicy, forKey: AnyCodingKey("animationPolicy"))
         try c.encode(batteryProtect, forKey: AnyCodingKey("batteryProtect"))
+        try c.encode(batteryNotify, forKey: AnyCodingKey("batteryNotify"))
+        try c.encode(batteryWarnPercents, forKey: AnyCodingKey("batteryWarnPercents"))
         try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))
         // Keep the boolean for older builds; the enum is the source of truth.
         try c.encode(frostEffect != .off, forKey: AnyCodingKey("frostOverlay"))

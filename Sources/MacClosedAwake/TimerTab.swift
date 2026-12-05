@@ -179,21 +179,31 @@ struct TimerTab: View {
                         )
                     )
                     settingToggle(
-                        title: "One-minute grace",
-                        detail: "On critical battery, wait 60 seconds for the charger before restoring sleep.",
-                        isOn: Binding(
-                            get: { state.config.sleepGrace },
-                            set: { state.setSleepGrace($0) }
-                        )
-                    )
-                    settingToggle(
                         title: "Force sleep at ≤2%",
-                        detail: "Sleep immediately after the grace period, even with the lid open.",
+                        detail: "Sleep immediately at critical battery, even with the lid open.",
                         isOn: Binding(
                             get: { state.config.forceSleep },
                             set: { state.setForceSleep($0) }
                         )
                     )
+                    VStack(alignment: .leading, spacing: 4) {
+                        settingToggle(
+                            title: "One-minute grace",
+                            detail: "Wait 60 seconds for a charger before the forced sleep.",
+                            isOn: Binding(
+                                get: { state.config.sleepGrace },
+                                set: { state.setSleepGrace($0) }
+                            )
+                        )
+                        .disabled(!state.config.forceSleep)
+                        if !state.config.forceSleep {
+                            Text("Available when Force sleep is on.")
+                                .font(Theme.label(9))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .padding(.leading, 22)
+                    batteryNotifications
                 }
             }
 
@@ -201,6 +211,67 @@ struct TimerTab: View {
                 .font(Theme.label(10))
                 .foregroundStyle(Theme.muted)
         }
+    }
+
+    @ViewBuilder
+    private var batteryNotifications: some View {
+        Divider().overlay(Theme.border)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Low-battery notifications")
+                    .font(Theme.label(12, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Text("Reminders while a session is active. Allow MacClosedAwake in System Settings → Notifications.")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { state.config.batteryNotify },
+                set: { state.setBatteryNotify($0) }
+            ))
+            .toggleStyle(.switch)
+            .tint(Theme.teal)
+            .labelsHidden()
+        }
+        if state.config.batteryNotify {
+            HStack(spacing: 8) {
+                Text("Warn me at")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                ForEach([10, 5, 3], id: \.self) { percent in
+                    warnChip(percent)
+                }
+                Spacer(minLength: 0)
+            }
+            Text("The 2% critical alert is always sent. Its wording follows the protections above.")
+                .font(Theme.label(9))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func warnChip(_ percent: Int) -> some View {
+        let selected = state.config.batteryWarnPercents.contains(percent)
+        return Button {
+            state.toggleBatteryWarnPercent(percent)
+        } label: {
+            Text("\(percent)%")
+                .font(Theme.label(10, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    selected
+                        ? AnyShapeStyle(Theme.accent)
+                        : AnyShapeStyle(Theme.surface)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Send a low-battery reminder at \(percent)%.")
+        .accessibilityLabel("Notify at \(percent) percent")
     }
 
     private func presetButton(_ label: String, seconds: Int) -> some View {

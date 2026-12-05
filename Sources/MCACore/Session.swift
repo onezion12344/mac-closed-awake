@@ -138,6 +138,9 @@ public final class SessionStore {
     private var graceTask: Task<Void, Never>?
     private var tickCount = 0
     private var isStarting = false
+    /// Percent thresholds already announced this discharge. In-memory only:
+    /// a relaunch at 2% may warn again, which is safer than staying silent.
+    private var notifiedBatteryPercents: Set<Int> = []
     /// Bumped by every stop. An in-flight start compares it after each await;
     /// a stop that lands mid-DISABLE must not be undone by the start resuming.
     private var generation = 0
@@ -164,6 +167,11 @@ public final class SessionStore {
         self.graceDuration = graceDuration
         self.automaticallyTicks = automaticallyTicks
         self.config = (try? AppConfig.load(from: configURL)) ?? AppConfig()
+        // Grace only exists as a child of Force sleep. Normalize an older
+        // config instead of showing a disabled-but-on toggle.
+        if !self.config.forceSleep, self.config.sleepGrace {
+            self.config.sleepGrace = false
+        }
         var engine = SessionEngine()
         engine.restore(
             isAwake: config.isAwake,
@@ -314,18 +322,41 @@ public final class SessionStore {
 
     public func setBatteryProtect(_ enabled: Bool) {
         config.batteryProtect = enabled
+        if !enabled { cancelGrace() }
         saveConfig()
         emit()
     }
 
     public func setSleepGrace(_ enabled: Bool) {
+        // Grace is a child of Force sleep; without it there is nothing to
+        // delay. The UI disables the control, this is the defensive guard.
+        guard config.forceSleep || !enabled else { return }
         config.sleepGrace = enabled
+        if !enabled { cancelGrace() }
         saveConfig()
         emit()
     }
 
     public func setForceSleep(_ enabled: Bool) {
         config.forceSleep = enabled
+        if !enabled {
+            // One-minute grace only exists to delay a forced sleep.
+            config.sleepGrace = false
+            cancelGrace()
+        }
+        saveConfig()
+        emit()
+    }
+
+    public func setBatteryNotify(_ enabled: Bool) {
+        config.batteryNotify = enabled
+        saveConfig()
+        emit()
+    }
+
+    public func setBatteryWarnPercents(_ percents: [Int]) {
+        let clean = Array(Set(percents.filter { $0 > 2 && $0 <= 99 })).sorted(by: >)
+        config.batteryWarnPercents = clean
         saveConfig()
         emit()
     }
@@ -432,6 +463,8 @@ public final class SessionStore {
         guard !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
+        // A new session starts a new discharge story; warnings may fire again.
+        notifiedBatteryPercents.removeAll()
 
         let previousEngine = engine
         let previousConfig = config
@@ -537,30 +570,28 @@ public final class SessionStore {
         // a grace here would leave a timer nothing owns, and its finish would
         // force-sleep a Mac with no session — or a session started later.
         guard engine.kind != .idle else { return }
+        // Grace is a child of Force sleep: without force sleep, critical
+        // battery restores sleep immediately instead of waiting 60 seconds.
+        let graceEnabled = config.sleepGrace && config.forceSleep
         let action = BatteryGuard.evaluate(
             reading,
             protect: config.batteryProtect,
-            graceEnabled: config.sleepGrace,
+            graceEnabled: graceEnabled,
             graceActive: graceTask != nil
         )
+        await sendBatteryNotices(reading: reading, action: action)
         switch action {
         case .none:
             break
         case .cancelGrace:
             cancelGrace()
-            if reading.onAC || (reading.percent ?? 0) > 2 {
-                await notifier.notify(
-                    title: "Power restored",
-                    body: "Charger detected — sleep keep-awake continues."
-                )
+            if reading.onAC || (reading.percent ?? 0) > 2, config.batteryNotify {
+                let notice = BatteryNoticeBuilder.powerRestored(inTime: reading.onAC)
+                await notifier.notify(title: notice.title, body: notice.body)
             }
         case .beginGrace:
-            await notifier.notify(
-                title: "🔋 Battery critical — sleeping in 1 minute",
-                body: "Only \(reading.percent ?? 0)% left. Plug in the charger within 60 seconds to keep your Mac awake."
-            )
-            // Notification delivery is an await too; re-check before creating
-            // the grace task so a stop during it cannot orphan one.
+            // The critical notice (with the 60-second body) was already sent
+            // by sendBatteryNotices. Only create the task here.
             guard engine.kind != .idle, graceTask == nil else { return }
             graceTask = Task { [weak self] in
                 guard let self else { return }
@@ -576,17 +607,53 @@ public final class SessionStore {
         }
     }
 
+    /// Warning and critical notices. The body is built from the protections,
+    /// not just the percentage: 3% without battery protection is a different
+    /// message from 3% with force sleep armed.
+    private func sendBatteryNotices(reading: PowerSnapshot, action: BatteryAction) async {
+        let highestWarn = config.batteryWarnPercents.max() ?? 2
+        if reading.onAC || (reading.percent ?? 100) > max(2, highestWarn) {
+            notifiedBatteryPercents.removeAll()
+        }
+        guard config.batteryNotify, engine.kind != .idle, !reading.onAC, let percent = reading.percent else {
+            return
+        }
+        for threshold in Set(config.batteryWarnPercents).sorted(by: >)
+        where percent > 2
+            && threshold > 2
+            && percent <= threshold
+            && !notifiedBatteryPercents.contains(threshold) {
+            let notice = BatteryNoticeBuilder.warning(percent: percent, protect: config.batteryProtect)
+            await notifier.notify(title: notice.title, body: notice.body)
+            notifiedBatteryPercents.insert(threshold)
+        }
+        if percent <= 2 && !notifiedBatteryPercents.contains(2) {
+            let notice = BatteryNoticeBuilder.critical(
+                percent: percent,
+                protect: config.batteryProtect,
+                forceSleep: config.forceSleep,
+                grace: action == .beginGrace
+            )
+            await notifier.notify(title: notice.title, body: notice.body)
+            notifiedBatteryPercents.insert(2)
+        }
+    }
+
     private func finishGrace() async {
         graceTask = nil
         guard engine.kind != .idle else { return }
         let reading = await power.snapshot()
         guard engine.kind != .idle else { return }
         if reading.onAC || (reading.percent ?? 0) > 2 {
-            await notifier.notify(
-                title: "Power restored",
-                body: "Charger detected in time — staying awake."
-            )
+            if config.batteryNotify {
+                let notice = BatteryNoticeBuilder.powerRestored(inTime: true)
+                await notifier.notify(title: notice.title, body: notice.body)
+            }
             return
+        }
+        if config.batteryNotify {
+            let notice = BatteryNoticeBuilder.graceEnded(forceSleep: config.forceSleep)
+            await notifier.notify(title: notice.title, body: notice.body)
         }
         await restoreForCriticalBattery()
     }

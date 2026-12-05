@@ -30,6 +30,7 @@ Not anymore.
 - ♾️ **Forever mode** — stays on until you manually stop
 - 🔋 **Battery protection (≤2%)** — auto-restores sleep before the battery dies, so shutdown is clean (no errors)
 - 😴 **Force sleep at ≤2%** — sleeps instantly at critical battery; next boot needs no "charge to 1%" dance — plug in (even 5V1A) and power on
+- 🔔 **Low-battery alerts** — choose 10%, 5% or 3% reminders; the 2% critical alert is always sent and its wording follows your protections. **One-minute grace** is indented under Force sleep and only exists when that is on.
 - 🪟 **Resizable window** — drag it to any size, or use **Ctrl + −** / **Ctrl + =** to step it down or up; contents scroll instead of getting clipped
 - 📌 **Centred Timer + pin** — the timer and session controls stay at the centre of the page when the window is resized, and the pin button keeps the dashboard above other apps so the core timer stays in front
 - ☢️ **NUCLEAR (Shut Down / Restart)** — macOS doesn't auto-kill hung apps on reboot like Windows does. Nuclear gracefully quits every app, force-quits stragglers, then shuts down or reboots. 🎉 **Easter egg hidden next to it** — enable the "Countdown show" toggle and confirm: fullscreen 5→0 alarm + ticks before the machine goes dark.

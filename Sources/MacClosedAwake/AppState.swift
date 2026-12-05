@@ -537,6 +537,18 @@ final class AppState: ObservableObject {
 
     /// The overlay style, visibility and animation are independent settings:
     /// changing one must not reset the others.
+    func setBatteryNotify(_ enabled: Bool) {
+        setConfig { $0.setBatteryNotify(enabled) }
+    }
+
+    func toggleBatteryWarnPercent(_ percent: Int) {
+        let current = config.batteryWarnPercents
+        let next = current.contains(percent)
+            ? current.filter { $0 != percent }
+            : current + [percent]
+        setConfig { $0.setBatteryWarnPercents(next) }
+    }
+
     func setPinned(_ pinned: Bool) {
         setConfig { $0.setPinWindow(pinned) }
     }
@@ -1160,6 +1172,15 @@ final class AppState: ObservableObject {
         guard sessionActive, let power = powerSnapshot, !power.onAC else { return nil }
         let percent = power.percent
         if let percent, percent <= 2 {
+            if !config.batteryProtect {
+                return "Critical battery (\(percent)%) — automatic sleep protection is off. Plug in now."
+            }
+            if config.forceSleep {
+                if config.sleepGrace {
+                    return "Critical battery (\(percent)%) — 60 seconds to plug in before the Mac sleeps."
+                }
+                return "Critical battery (\(percent)%) — the Mac will sleep to protect your data."
+            }
             return "Critical battery (\(percent)%) — sleep will auto-restore to protect your data."
         }
         if let percent, percent <= 20 {

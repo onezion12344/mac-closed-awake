@@ -74,6 +74,92 @@ public enum BatteryGuard {
     }
 }
 
+/// One user-facing low-battery message. The title and body depend on which
+/// protections are on, not on the percentage alone.
+public struct BatteryNotice: Equatable, Sendable {
+    public let title: String
+    public let body: String
+    public let critical: Bool
+
+    public init(title: String, body: String, critical: Bool) {
+        self.title = title
+        self.body = body
+        self.critical = critical
+    }
+}
+
+public enum BatteryNoticeBuilder {
+    public static func warning(percent: Int, protect: Bool) -> BatteryNotice {
+        let body = protect
+            ? "Plug in soon — the Mac will protect itself at 2%."
+            : "Plug in soon — automatic sleep protection is off."
+        return BatteryNotice(
+            title: "Battery at \(percent)%",
+            body: body,
+            critical: false
+        )
+    }
+
+    public static func critical(
+        percent: Int,
+        protect: Bool,
+        forceSleep: Bool,
+        grace: Bool
+    ) -> BatteryNotice {
+        let title = "Battery critical — \(percent)%"
+        if !protect {
+            return BatteryNotice(
+                title: title,
+                body: "Automatic sleep protection is off. Plug in now.",
+                critical: true
+            )
+        }
+        if grace {
+            return BatteryNotice(
+                title: "Battery critical — 60 seconds",
+                body: "Plug in within 60 seconds or the Mac will sleep to protect its data.",
+                critical: true
+            )
+        }
+        if forceSleep {
+            return BatteryNotice(
+                title: "Battery critical — sleeping now",
+                body: "The Mac is going to sleep to protect its data.",
+                critical: true
+            )
+        }
+        return BatteryNotice(
+            title: "Battery critical — restoring sleep",
+            body: "Sleep is being restored so macOS can shut down cleanly. Plug in now.",
+            critical: true
+        )
+    }
+
+    public static func powerRestored(inTime: Bool) -> BatteryNotice {
+        BatteryNotice(
+            title: "Power restored",
+            body: inTime
+                ? "Charger detected in time — staying awake."
+                : "Charger detected — sleep keep-awake continues.",
+            critical: false
+        )
+    }
+
+    public static func graceEnded(forceSleep: Bool) -> BatteryNotice {
+        forceSleep
+            ? BatteryNotice(
+                title: "Battery critical — sleeping now",
+                body: "No charger in 60 seconds. The Mac is sleeping to protect its data.",
+                critical: true
+            )
+            : BatteryNotice(
+                title: "Battery critical — restoring sleep",
+                body: "No charger in 60 seconds. Sleep is being restored.",
+                critical: true
+            )
+    }
+}
+
 public protocol SessionNotifying: Sendable {
     func notify(title: String, body: String) async
 }

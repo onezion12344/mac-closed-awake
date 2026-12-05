@@ -207,6 +207,54 @@ struct PowerTests {
         #expect(action == .restoreNow)
     }
 
+    @Test("battery notice copy follows the armed protections")
+    func batteryNoticeCopy() {
+        #expect(
+            BatteryNoticeBuilder.warning(percent: 3, protect: true).body
+                .contains("2%")
+        )
+        #expect(
+            BatteryNoticeBuilder.warning(percent: 3, protect: false).body
+                .contains("off")
+        )
+        #expect(
+            BatteryNoticeBuilder.critical(
+                percent: 2,
+                protect: false,
+                forceSleep: true,
+                grace: false
+            ).body.contains("off")
+        )
+        #expect(
+            BatteryNoticeBuilder.critical(
+                percent: 2,
+                protect: true,
+                forceSleep: true,
+                grace: true
+            ).title.contains("60 seconds")
+        )
+        #expect(
+            BatteryNoticeBuilder.critical(
+                percent: 2,
+                protect: true,
+                forceSleep: true,
+                grace: false
+            ).title.contains("sleeping now")
+        )
+        #expect(
+            BatteryNoticeBuilder.critical(
+                percent: 2,
+                protect: true,
+                forceSleep: false,
+                grace: false
+            ).title.contains("restoring sleep")
+        )
+        #expect(
+            BatteryNoticeBuilder.graceEnded(forceSleep: true).title
+                .contains("sleeping now")
+        )
+    }
+
     @Test("disabling protection cancels a running grace")
     func protectionOffCancelsGrace() {
         let action = BatteryGuard.evaluate(
