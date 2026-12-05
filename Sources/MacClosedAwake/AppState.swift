@@ -252,21 +252,19 @@ final class AppState: ObservableObject {
     func refreshVisibleTab() async {
         guard dashboardVisible, !dashboardOccluded, let tab = visibleTab else { return }
         switch tab {
-        case .memory:
+        case .workload:
+            // The process table and the core-rule badges share one snapshot.
             await refreshMemory()
+            refreshRunningApps()
+            await rulesTick()
         case .blockers:
             await refreshAssertions()
         case .disk:
             // The usage card and hibernation warning read the memory/system
             // snapshot, so the Disk tab needs it even though the sampler's
-            // 10 s loop stays bound to Memory & Heat.
+            // 10 s loop stays bound to Workload.
             await refreshMemory()
             await refreshDiskIfNeeded()
-        case .core:
-            // Live-core badges are part of this tab's headline data.
-            await refreshMemory()
-            refreshRunningApps()
-            await rulesTick()
         case .focus:
             focus.refreshSnapshot()
             refreshRunningApps()
@@ -288,9 +286,15 @@ final class AppState: ObservableObject {
             return
         }
         switch tab {
-        case .memory:
+        case .workload:
+            // Both views in this tab consume the sampled process table:
+            // the process rows and the core-assignment badges.
             startMemoryTimer()
-            Task { await refreshMemory() }
+            refreshRunningApps()
+            Task {
+                await refreshMemory()
+                await rulesTick()
+            }
         case .disk:
             stopMemoryTimer()
             Task {
@@ -300,15 +304,6 @@ final class AppState: ObservableObject {
         case .blockers:
             stopMemoryTimer()
             Task { await refreshAssertions() }
-        case .core:
-            // Core is a consumer of the sampled process table, not a stranger
-            // to it: without a snapshot every badge would read "—".
-            startMemoryTimer()
-            refreshRunningApps()
-            Task {
-                await refreshMemory()
-                await rulesTick()
-            }
         case .focus:
             stopMemoryTimer()
             focus.refreshSnapshot()
@@ -440,11 +435,11 @@ final class AppState: ObservableObject {
     // MARK: - Memory / heat
 
     func refreshMemory() async {
-        // Memory & Heat owns the recurring sampler, but Core and Disk render
-        // values from the same snapshot (core badges, disk usage, RAM-based
-        // hibernation warning). Allow those tabs to take a snapshot; the 10 s
-        // loop still runs only while Memory & Heat or Core is selected.
-        let consuming = visibleTab == .memory || visibleTab == .core || visibleTab == .disk
+        // Workload owns the recurring sampler, but Disk renders values from
+        // the same snapshot (disk usage, RAM-based hibernation warning). Allow
+        // that tab to take a snapshot; the 10 s loop still runs only while
+        // Workload is selected.
+        let consuming = visibleTab == .workload || visibleTab == .disk
         guard dashboardVisible, !dashboardOccluded, consuming else { return }
         memory = await sampler.snapshot()
         frozenNames = await sampler.frozenNames()

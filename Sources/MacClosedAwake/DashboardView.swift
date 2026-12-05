@@ -2,8 +2,7 @@ import SwiftUI
 
 enum DashboardTab: String, CaseIterable, Identifiable {
     case timer = "Timer"
-    case memory = "Memory & Heat"
-    case core = "Core"
+    case workload = "Workload"
     case focus = "Focus"
     case disk = "Disk"
     case blockers = "Sleep blockers"
@@ -14,8 +13,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .timer: return "timer"
-        case .memory: return "memorychip"
-        case .core: return "cpu"
+        case .workload: return "gauge.medium"
         case .focus: return "shield.lefthalf.filled"
         case .disk: return "internaldrive"
         case .blockers: return "moon.zzz"
@@ -34,6 +32,8 @@ struct DashboardView: View {
     /// smoke run open a specific tab for screenshots.
     private static var initialTab: DashboardTab {
         guard let raw = ProcessInfo.processInfo.environment["MCA_SMOKE_TAB"] else { return .timer }
+        // The old smoke-test names still select the merged tab.
+        if raw == "Memory & Heat" || raw == "Core" { return .workload }
         return DashboardTab(rawValue: raw) ?? .timer
     }
 
@@ -134,8 +134,7 @@ struct DashboardView: View {
     private var subtitle: String {
         switch tab {
         case .timer: return state.statusSubtitle
-        case .memory: return "Measured with libproc — phys_footprint and CPU deltas, not ps averages"
-        case .core: return "Eco biases to efficiency cores; Full restores the OS default"
+        case .workload: return "Measured with libproc — memory, CPU and core scheduling in one place"
         case .focus: return "Blocked apps hide behind a challenge; vaulted apps leave Applications"
         case .disk: return "Read-only scan — only rebuildable caches can be deleted"
         case .blockers: return "Assertions belong to the process that took them"
@@ -147,8 +146,7 @@ struct DashboardView: View {
     private var content: some View {
         switch tab {
         case .timer: TimerTab()
-        case .memory: MemoryTab()
-        case .core: CoreTab()
+        case .workload: WorkloadTab()
         case .focus: FocusTab()
         case .disk: DiskTab()
         case .blockers: SleepBlockersTab()

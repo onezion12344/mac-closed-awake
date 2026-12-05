@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.4.1**, macOS 14+, 207 tests / 37 suites.
+**Current:** Native 2.0, version **2.5.0**, macOS 14+, 207 tests / 37 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links and the fixed Codex film are live. Remaining: a real-card smoke test and agent-native live-path verification.
 
@@ -18,8 +18,8 @@ root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and i
 ```
 ┌──────────────────────────────────────────────┐
 │ AppKit shell + SwiftUI tabs                  │
-│ Timer · Memory & Heat · Core · Focus · Disk  │
-│ Sleep blockers · Settings                    │
+│ Timer · Workload · Focus · Disk · Settings   │
+│ Sleep blockers                               │
 └───────────────┬──────────────────────────────┘
                 │ AppState (one observable façade)
 ┌───────────────▼──────────────────────────────┐
@@ -54,7 +54,8 @@ Other interfaces:
 | `Sources/MCACore/AgentDiscovery.swift` | agent harness/session/cwd discovery (core) |
 | `Sources/MCACore/AgentRules.swift` | session/project/harness rules (core) |
 | `Sources/MacClosedAwake/AppState.swift` | observable façade, timers, quit restore |
-| `Sources/MacClosedAwake/CoreTab.swift` | app-level Core table |
+| `Sources/MacClosedAwake/WorkloadTab.swift` | merged Processes + Core rules tab |
+| `Sources/MacClosedAwake/CoreTab.swift` | app-level Core rules table |
 | `Sources/MacClosedAwake/SettingsTab.swift` | licence, trial, helper, toggles |
 | `Sources/mca-helper/` | socket daemon |
 | `scripts/test.sh` | Swift Testing with the 2026 CLT workaround |
@@ -92,7 +93,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.4.1`** with the native DMG (always-on App Blocker); `releases/latest` now resolves to it.
+- **GitHub release `v2.5.0`** with the native DMG (Workload merge, richer frost, immediate Block); `releases/latest` now resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
@@ -141,7 +142,7 @@ with a 15 s artifact-settle delay.
   macOS has no cpuset. Full restores the OS default.
 - **Freeze does not free RAM.** SIGSTOP zeroes CPU; pages are reclaimed later.
 - **Core is bundle-keyed.** Bare binaries (`claude.exe`, `node`, `python3.13`)
-  appear in Memory & Heat but not in Core until the agent-native UI lands.
+  appear in Workload → Processes but not in Core rules until the agent-native UI lands.
 - **Sleep assertions are read-only.** They belong to the process that took them.
 - **The DMG is arm64 only.**
 - **Nuclear was not exercised end to end**; its command construction/order are

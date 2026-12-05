@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.4.1**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.5.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -32,7 +32,7 @@ required; the Command Line Tools are enough.
 - `Sources/MCACore/` — logic and system probes, no AppKit: session engine,
   helper client, rules, sampler, thermal, disk cleanup, config.
 - `Sources/MacClosedAwake/` — AppKit shell and SwiftUI tabs: Timer,
-  Memory & Heat, Core, Focus, Disk, Sleep blockers, Settings.
+  Workload (Processes / Core rules), Focus, Disk, Sleep blockers, Settings.
 - `Sources/mca-helper/` — compiled Swift socket daemon.
 
 The app is a normal foreground app (`LSUIElement = false`): launching opens the
@@ -68,7 +68,7 @@ appears only when a grant is missing.
 - `landing/product-video.mp4` — 48-second launch film, 1920×1080 / 30 fps /
   H.264 + AAC, −14.3 LUFS.
 - `landing/assets/promo-poster.jpg` — hero poster; `landing/assets/core-tab.png`
-  — the Core tab still used in the Core section.
+  — the Core rules view still used in the Core section.
 - The workflow uploads `landing/`, waits 15 s for the Pages artifact index,
   then deploys. A 0-artifact or duplicate-artifact error at deploy time is the
   index race this delay exists to prevent.

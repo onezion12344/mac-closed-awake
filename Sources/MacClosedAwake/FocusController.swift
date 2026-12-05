@@ -226,11 +226,18 @@ final class FocusController: ObservableObject {
             persistShield()
             refreshSnapshot()
         case .block:
+            let wasBlocked = shield.config.blockedBundleIds.contains(bundleId)
             shield.config.blockedBundleIds.insert(bundleId)
             shield.config.vaultedBundleIds.remove(bundleId)
             lastError = nil
             persistShield()
             refreshSnapshot()
+            // A rule the user just set must do something now. Waiting for the
+            // app's next activation meant clicking Block on an app that was
+            // already open looked broken.
+            if !wasBlocked {
+                applyBlockNow(bundleId: bundleId)
+            }
         case .vault:
             await vaultApp(bundleId: bundleId, name: name, path: path)
         }
@@ -363,6 +370,18 @@ final class FocusController: ObservableObject {
     }
 
     // MARK: - Activation
+
+    /// Applies a rule that was just saved to instances already open. Without
+    /// this, blocking an app while it is running would do nothing until it is
+    /// reactivated, which made the button look inert.
+    private func applyBlockNow(bundleId: String) {
+        let running = NSRunningApplication
+            .runningApplications(withBundleIdentifier: bundleId)
+            .filter { !$0.isTerminated }
+        for app in running {
+            handleActivation(app)
+        }
+    }
 
     private func handleActivation(_ app: NSRunningApplication) {
         guard let bundleId = app.bundleIdentifier else { return }

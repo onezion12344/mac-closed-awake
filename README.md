@@ -46,15 +46,16 @@ Not anymore.
   <img src="docs/images/focus-tab.png" width="640" alt="MacClosedAwake Focus tab — Block or Vault distracting apps, unlocked by a challenge">
 </p>
 
-Pick an app, choose **Block** or **Vault**, and start a session. Block hides it while the
-session runs; Vault quits it, moves the bundle into a hidden vault and unregisters it from
-Launch Services. Opening or restoring one brings a borderless challenge — math, a short
-wait, or typing a passage — instead of a password. Passing grants a per-app grace window
-(default five minutes); “Give up” keeps it hidden.
+Pick an app and choose **Block** or **Vault**. Block hides it every time you open it —
+no session required; a session is only an optional timer. Vault quits it, moves the
+bundle into a hidden vault and unregisters it from Launch Services. Opening or restoring
+one brings a borderless challenge — math, a short wait, or typing a passage — instead of
+a password. Passing grants a per-app grace window (default five minutes); “Give up” keeps
+it hidden.
 
 Only user-installed apps under `/Applications` and `~/Applications` can be vaulted; Apple
-and system apps are block-only. Bundles are never deleted, and quitting the app ends the
-session and restores normal behaviour.
+and system apps are block-only. Bundles are never deleted. Blocking works while
+MacClosedAwake is running; the block list survives a relaunch.
 
 ## Core control
 

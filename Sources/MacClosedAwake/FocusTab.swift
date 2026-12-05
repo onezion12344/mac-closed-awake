@@ -140,14 +140,25 @@ struct FocusTab: View {
         let snapshot = state.focusState
         let active = snapshot.isActive && (snapshot.sessionEnd.map { now < $0 } ?? true)
 
+        let blockedCount = snapshot.blockedBundleIds.count
+        // Blocking no longer needs a session, so "Not running" next to a
+        // non-empty block list read as "the shield is off". Say what is on.
+        let armed = active || blockedCount > 0
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 SectionTitle(text: "Session")
                 Spacer()
-                StatusDot(active: active)
-                Text(active ? "Focus active" : "Not running")
-                    .font(Theme.label(11, weight: .semibold))
-                    .foregroundStyle(active ? Theme.teal : Theme.muted)
+                StatusDot(active: armed)
+                Text(
+                    active
+                        ? "Focus active"
+                        : (blockedCount == 0
+                            ? "Not running"
+                            : "Blocking \(blockedCount) \(blockedCount == 1 ? "app" : "apps")")
+                )
+                .font(Theme.label(11, weight: .semibold))
+                .foregroundStyle(armed ? Theme.teal : Theme.muted)
             }
 
             if active {
@@ -171,6 +182,12 @@ struct FocusTab: View {
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if snapshot.blockedBundleIds.isEmpty {
+                    Text("No apps are blocked yet. Press Block on an app below; it will be hidden the next time you open it.")
+                        .font(Theme.label(10, weight: .medium))
+                        .foregroundStyle(Theme.teal)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     ForEach([25, 50, 90], id: \.self) { minutes in
                         Button("\(minutes) min") {
@@ -309,7 +326,12 @@ struct FocusTab: View {
 
     private func modeControl(_ row: AppRow) -> some View {
         HStack(spacing: 4) {
-            segment("Off", selected: row.mode == .off) {
+            segment(
+                "Off",
+                label: "Turn off blocking for \(row.name)",
+                help: "Stop blocking \(row.name)",
+                selected: row.mode == .off
+            ) {
                 state.setFocusMode(
                     .off,
                     bundleId: row.bundleId,
@@ -317,7 +339,12 @@ struct FocusTab: View {
                     path: row.path
                 )
             }
-            segment("Block", selected: row.mode == .block) {
+            segment(
+                "Block",
+                label: "Block \(row.name)",
+                help: "Hide \(row.name) whenever it opens",
+                selected: row.mode == .block
+            ) {
                 state.setFocusMode(
                     .block,
                     bundleId: row.bundleId,
@@ -334,7 +361,12 @@ struct FocusTab: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6)
                 } else {
-                    segment("Vault", selected: false) {
+                    segment(
+                        "Vault",
+                        label: "Vault \(row.name)",
+                        help: "Move \(row.name) out of Applications",
+                        selected: false
+                    ) {
                         pendingVault = row
                     }
                 }
@@ -351,6 +383,8 @@ struct FocusTab: View {
 
     private func segment(
         _ title: String,
+        label: String,
+        help: String,
         selected: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -370,6 +404,8 @@ struct FocusTab: View {
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(label)
         .disabled(state.focusState.busy)
     }
 
@@ -466,7 +502,7 @@ struct FocusTab: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "info.circle")
                 .foregroundStyle(Theme.muted)
-            Text("Friction, not a lock. Quitting MacClosedAwake ends the session.")
+            Text("Friction, not a lock. Blocking works while MacClosedAwake is running.")
                 .font(Theme.label(10))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
