@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var saveWorkItem: DispatchWorkItem?
     private var zoomMonitor: Any?
     private var terminating = false
+    private var controlServer: AppControlServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A normal app: Dock icon, menu bar, and a window on launch. The
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.showDashboard()
         }
         state.start()
+        startControlServer()
         installStatusItem()
         installZoomShortcut()
         observeSession()
@@ -44,6 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if ProcessInfo.processInfo.environment["MCA_INSTALL_HELPER"] == nil {
             presentDashboard(activate: true, forcedSize: nil)
         }
+    }
+
+    /// The MCP server is a separate process; it reaches the app through this
+    /// same-user Unix socket. The app remains the owner of every state change.
+    private func startControlServer() {
+        let api = AppControlAPI(state: state)
+        let path = AppConfig.defaultStoreURL()
+            .deletingLastPathComponent()
+            .appendingPathComponent("control.sock", isDirectory: false)
+        let server = AppControlServer(path: path) { data in
+            await api.handle(data)
+        }
+        controlServer = server
+        server.start()
     }
 
     /// Clicking the Dock icon brings the dashboard back, the way a normal
@@ -512,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateNow }
         terminating = true
+        controlServer?.stop()
         saveFrame()
         Task {
             // Quitting ends a focus session; persist the stopped state before

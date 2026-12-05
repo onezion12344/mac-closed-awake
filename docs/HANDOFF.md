@@ -3,10 +3,11 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.14.0**, macOS 14+, 221 tests / 39 suites.
+**Current:** Native 2.0, version **2.15.0**, macOS 14+, 221 tests / 39 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
-**Status:** shipping; live Stripe links, the fixed Codex film, and agent-declared
-workload budgets are live. Remaining: a real-card smoke test.
+**Status:** shipping; live Stripe links, the fixed Codex film, agent-declared
+workload budgets, and the full MCP control plane are live. Remaining: a
+real-card smoke test.
 
 Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
 root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
@@ -55,7 +56,10 @@ Other interfaces:
 | `Sources/MCACore/AgentDiscovery.swift` | agent harness/session/cwd discovery (core) |
 | `Sources/MCACore/AgentIntents.swift` | agent-declared budgets: schema, defensive load, TTL |
 | `Sources/MCACore/AgentRules.swift` | session/project/harness rules + declaration matching |
-| `mcp/server.ts` | sleep tools + `mca_declare_workload` / `mca_clear_workload` / `mca_list_workloads` |
+| `mcp/server.ts` | sleep tools, workload declarations, dynamic app-control tools + `mca_control` |
+| `Sources/MacClosedAwake/ControlServer.swift` | 0600 same-user Unix socket transport |
+| `Sources/MacClosedAwake/ControlAPI.swift` | 37-command app control catalogue |
+| `docs/MCP-CONTROL.md` | control-plane architecture, tool table, confirmations |
 | `Sources/MacClosedAwake/AppState.swift` | observable façade, timers, quit restore |
 | `Sources/MacClosedAwake/WorkloadTab.swift` | unified process + core-rule table (memory, CPU, Eco/Full/Auto, freeze/kill) |
 | `Sources/MacClosedAwake/SettingsTab.swift` | licence, trial, helper, toggles |
@@ -95,8 +99,9 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.14.0`** with the native DMG (agent-declared workload
-  budgets + the Scheduler Flow design note); `releases/latest` resolves to it.
+- **GitHub release `v2.15.0`** with the native DMG (full MCP control plane;
+  every app capability is a named tool, plus `mca_control`); `releases/latest`
+  resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
@@ -110,6 +115,14 @@ with a 15 s artifact-settle delay.
   path was verified against a real `claude`-named process: Eco showed priority
   4 and the UI showed DECLARED / max 2 workers; clearing restored priority 31.
   Auto for agent sessions and a hard `maxConcurrent` cap are follow-ups.
+- **MCP control plane:** `AppControlServer` serves `control.sock` (0600, uid
+  checked); `AppControlAPI` exposes 37 app capabilities. The MCP server
+  advertises them dynamically, so `mca_app_status`, `mca_session_start`,
+  `mca_freeze_app`, `mca_focus_*`, `mca_disk_*`, `mca_blockers_*`,
+  `mca_helper_*`, `mca_nuclear`, `mca_open_tab`, `mca_quit` and the rest are
+  callable. `mca_capabilities` is the catalogue; `mca_control` is the generic
+  bridge. Destructive actions keep their `confirm` guards; Focus restore still
+  presents the human challenge.
 - 221 tests / 39 suites pass; release app builds.
 
 ---

@@ -50,6 +50,8 @@ final class AppState: ObservableObject {
     @Published private(set) var installedFocusApps: [InstalledApp] = []
     @Published private(set) var focusVaultEligibility: [String: VaultEligibility] = [:]
     @Published private(set) var dashboardVisible = false
+    /// Set by MCP `ui.open`; DashboardView consumes it and clears it.
+    @Published var requestedTab: DashboardTab?
     /// The tab currently on screen; heavy panel data is loaded only for it.
     private(set) var visibleTab: DashboardTab?
     private var dashboardOccluded = false
@@ -397,6 +399,13 @@ final class AppState: ObservableObject {
         setConfig { $0.setKeepDisplayAwake(enabled) }
     }
 
+    /// MCP path for the low-battery warning set. The 2% critical alert is
+    /// always sent and is deliberately not part of this list.
+    func setBatteryWarnPercents(_ percents: [Int]) {
+        let cleaned = Array(Set(percents.filter { $0 > 2 && $0 <= 100 })).sorted()
+        setConfig { $0.setBatteryWarnPercents(cleaned) }
+    }
+
     func setBatteryProtect(_ enabled: Bool) {
         setConfig { $0.setBatteryProtect(enabled) }
     }
@@ -439,13 +448,17 @@ final class AppState: ObservableObject {
 
     // MARK: - Memory / heat
 
-    func refreshMemory() async {
+    /// `force` is for the MCP control path: an agent asking for a snapshot
+    /// must not be silently answered by "the Workload tab is not visible".
+    /// The UI path keeps the tab/occlusion guard so a hidden window still
+    /// costs no process-table walk.
+    func refreshMemory(force: Bool = false) async {
         // Workload owns the recurring sampler, but Disk renders values from
         // the same snapshot (disk usage, RAM-based hibernation warning). Allow
         // that tab to take a snapshot; the 10 s loop still runs only while
         // Workload is selected.
         let consuming = visibleTab == .workload || visibleTab == .disk
-        guard dashboardVisible, !dashboardOccluded, consuming else { return }
+        guard force || (dashboardVisible && !dashboardOccluded && consuming) else { return }
         memory = await sampler.snapshot()
         frozenNames = await sampler.frozenNames()
         thermalLevel = thermal.level
@@ -643,8 +656,9 @@ final class AppState: ObservableObject {
         if next != agentRulesState { agentRulesState = next }
     }
 
-    func setRule(bundleId: String, name: String, mode: RuleMode, pids: [pid_t]? = nil) async {
-        guard !busy.contains("rules") else { return }
+    @discardableResult
+    func setRule(bundleId: String, name: String, mode: RuleMode, pids: [pid_t]? = nil) async -> RuleChangeResult {
+        guard !busy.contains("rules") else { return .invalid }
         busy.insert("rules")
         defer { busy.remove("rules") }
         let result = await rules.set(
@@ -673,24 +687,29 @@ final class AppState: ObservableObject {
         refreshConfig()
         await rulesTick()
         await refreshMemory()
+        return result
     }
 
-    func removeRule(bundleId: String, pids: [pid_t]? = nil) async {
-        guard !busy.contains("rules") else { return }
+    @discardableResult
+    func removeRule(bundleId: String, pids: [pid_t]? = nil) async -> Bool {
+        guard !busy.contains("rules") else { return false }
         busy.insert("rules")
         defer { busy.remove("rules") }
-        if !(await rules.remove(bundleId: bundleId, pids: pids)) {
+        let removed = await rules.remove(bundleId: bundleId, pids: pids)
+        if !removed {
             banner = Banner(text: "Could not remove that rule.", tone: .error)
         }
         refreshConfig()
         await rulesTick()
         await refreshMemory()
+        return removed
     }
 
     // MARK: - Agent-native rules
 
-    func setAgentRule(target: AgentRuleTarget, mode: RuleMode) async {
-        guard !busy.contains("agentRules") else { return }
+    @discardableResult
+    func setAgentRule(target: AgentRuleTarget, mode: RuleMode) async -> RuleChangeResult {
+        guard !busy.contains("agentRules") else { return .invalid }
         busy.insert("agentRules")
         defer { busy.remove("agentRules") }
         let result = await agentRules.set(target: target, mode: mode, isPro: isPro)
@@ -715,13 +734,16 @@ final class AppState: ObservableObject {
         }
         let next = agentRules.state(isPro: isPro)
         if next != agentRulesState { agentRulesState = next }
+        return result
     }
 
-    func clearAgentRule(target: AgentRuleTarget) async {
-        guard !busy.contains("agentRules") else { return }
+    @discardableResult
+    func clearAgentRule(target: AgentRuleTarget) async -> Bool {
+        guard !busy.contains("agentRules") else { return false }
         busy.insert("agentRules")
         defer { busy.remove("agentRules") }
-        if !(await agentRules.remove(target: target, isPro: isPro)) {
+        let removed = await agentRules.remove(target: target, isPro: isPro)
+        if !removed {
             banner = Banner(
                 text: agentRules.lastError ?? "Could not remove that agent rule.",
                 tone: .error
@@ -729,6 +751,7 @@ final class AppState: ObservableObject {
         }
         let next = agentRules.state(isPro: isPro)
         if next != agentRulesState { agentRulesState = next }
+        return removed
     }
 
     // MARK: - Focus
@@ -781,6 +804,18 @@ final class AppState: ObservableObject {
         path: String
     ) {
         Task { await focus.setMode(bundleId: bundleId, name: name, path: path, mode: mode) }
+    }
+
+    /// Awaitable variant for the MCP control path. The UI can fire and forget;
+    /// an agent needs to know the vault move or block has landed before it
+    /// reports success.
+    func setFocusModeNow(
+        _ mode: FocusAppMode,
+        bundleId: String,
+        name: String,
+        path: String
+    ) async {
+        await focus.setMode(bundleId: bundleId, name: name, path: path, mode: mode)
     }
 
     func restoreVaultedApp(bundleId: String) {

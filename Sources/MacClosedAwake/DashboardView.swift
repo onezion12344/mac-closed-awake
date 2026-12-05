@@ -55,8 +55,19 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .onAppear { state.setVisibleTab(tab) }
+        .onAppear {
+            if let requested = state.requestedTab {
+                tab = requested
+                state.requestedTab = nil
+            }
+            state.setVisibleTab(tab)
+        }
         .onChange(of: tab) { _, newTab in state.setVisibleTab(newTab) }
+        .onChange(of: state.requestedTab) { _, requested in
+            guard let requested else { return }
+            tab = requested
+            state.requestedTab = nil
+        }
     }
 
     private var sidebar: some View {

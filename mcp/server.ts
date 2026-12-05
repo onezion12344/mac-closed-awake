@@ -11,6 +11,7 @@ const SOCKET = "/tmp/com.mca.helper.sock";
 const SUPPORT_DIR = process.env.MCA_CONFIG_DIR?.trim()
   || path.join(homedir(), "Library", "Application Support", "mac-closed-awake");
 const INTENTS_FILE = path.join(SUPPORT_DIR, "agent-intents.json");
+const CONTROL_SOCKET = path.join(SUPPORT_DIR, "control.sock");
 
 const TOOLS = [
   {
@@ -59,6 +60,23 @@ const TOOLS = [
     name: "mca_list_workloads",
     description: "List active agent workload declarations, their targets, modes and remaining lifetimes.",
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "mca_capabilities",
+    description: "List every capability the running MacClosedAwake app exposes as an MCP tool, with its command name, arguments and whether it is destructive. Call this before mca_control.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "mca_control",
+    description: "Universal bridge to the running MacClosedAwake app. Pass a command from mca_capabilities and its args object. Destructive commands require their own confirm argument. Named tools such as mca_app_status and mca_freeze_app appear in tools/list when the app is running.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Command name, e.g. workload.snapshot or focus.status." },
+        args: { type: "object", description: "Command arguments." },
+      },
+      required: ["command"],
+    },
   },
 ];
 
@@ -255,6 +273,135 @@ function listWorkloads(): string {
   }).join("\n");
 }
 
+
+type ControlCapability = {
+  name: string;
+  command: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  destructive?: boolean;
+};
+
+function controlSend(
+  command: string,
+  args: Record<string, unknown> = {},
+  timeoutMs = 60_000,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const id = `mca-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const socket = net.createConnection({ path: CONTROL_SOCKET });
+    let buffer = "";
+    let settled = false;
+    const finish = (error: Error | null, value?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      finish(new Error("MacClosedAwake control timed out. Is the app busy?"));
+    }, timeoutMs);
+
+    socket.on("connect", () => {
+      socket.write(JSON.stringify({ id, command, args }) + "\n");
+    });
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString();
+    });
+    socket.on("end", () => {
+      const line = buffer.trim();
+      if (!line) {
+        finish(new Error("MacClosedAwake closed the control socket without a reply."));
+        return;
+      }
+      try {
+        const response = JSON.parse(line);
+        if (!response.ok) {
+          const message = response?.error?.message ?? "MacClosedAwake rejected the command.";
+          finish(new Error(message));
+        } else {
+          finish(null, response.result);
+        }
+      } catch (error) {
+        finish(new Error(`Invalid reply from MacClosedAwake: ${error}`));
+      }
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        finish(new Error("MacClosedAwake is not running. Open the app, then retry."));
+      } else {
+        finish(new Error(`MacClosedAwake control error: ${error.message}`));
+      }
+    });
+  });
+}
+
+async function fetchCapabilities(): Promise<ControlCapability[]> {
+  try {
+    const result = await controlSend("capabilities", {}, 5_000);
+    if (!Array.isArray(result)) return [];
+    return result.filter((item): item is ControlCapability =>
+      !!item && typeof item === "object" &&
+      typeof item.name === "string" &&
+      typeof item.command === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
+function capabilityTool(capability: ControlCapability): Record<string, unknown> {
+  return {
+    name: capability.name,
+    description: `${capability.description} (command: ${capability.command}${capability.destructive ? "; destructive" : ""})`,
+    inputSchema: capability.inputSchema ?? { type: "object", properties: {} },
+  };
+}
+
+async function allTools(): Promise<Record<string, unknown>[]> {
+  const capabilities = await fetchCapabilities();
+  const known = new Set(TOOLS.map((tool) => tool.name));
+  const dynamic = capabilities
+    .filter((capability) => !known.has(capability.name))
+    .map(capabilityTool);
+  return [...TOOLS, ...dynamic];
+}
+
+function controlText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
+
+async function callControlTool(name: string, args: Record<string, unknown>): Promise<string> {
+  if (name === "mca_capabilities") {
+    const capabilities = await fetchCapabilities();
+    if (capabilities.length === 0) {
+      return "MacClosedAwake is not running, or it has no control capabilities. Open the app and retry.";
+    }
+    return capabilities.map((capability) => {
+      const destructive = capability.destructive ? " · destructive" : "";
+      return `${capability.name} · ${capability.command}${destructive}\n  ${capability.description}`;
+    }).join("\n\n");
+  }
+
+  if (name === "mca_control") {
+    const command = typeof args.command === "string" ? args.command : "";
+    if (!command) throw new Error("mca_control needs command.");
+    const inner = args.args;
+    if (inner !== undefined && (typeof inner !== "object" || inner === null || Array.isArray(inner))) {
+      throw new Error("mca_control args must be an object.");
+    }
+    return controlText(await controlSend(command, (inner as Record<string, unknown>) ?? {}));
+  }
+
+  const capabilities = await fetchCapabilities();
+  const capability = capabilities.find((item) => item.name === name);
+  if (!capability) throw new Error(`Unknown tool: ${name}`);
+  return controlText(await controlSend(capability.command, args));
+}
+
 function helperSend(cmd: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const sock = new net.Socket({ allowHalfOpen: true });
@@ -317,9 +464,9 @@ async function handle(req: { id: number | string; method: string; params?: Recor
   const { id, method, params } = req;
   switch (method) {
     case "initialize":
-      return { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mca", version: "1.1.0" } };
+      return { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mca", version: "1.2.0" } };
     case "tools/list":
-      return { tools: TOOLS };
+      return { tools: await allTools() };
     case "tools/call": {
       const p = params as { name: string; arguments?: Record<string, unknown> };
       const args = p.arguments ?? {};
@@ -332,7 +479,13 @@ async function handle(req: { id: number | string; method: string; params?: Recor
           case "mca_declare_workload": text = declareWorkload(args); break;
           case "mca_clear_workload": text = clearWorkload(args); break;
           case "mca_list_workloads": text = listWorkloads(); break;
-          default: return { isError: true, content: [{ type: "text", text: `Unknown: ${p.name}` }] };
+          case "mca_capabilities":
+          case "mca_control":
+            text = await callControlTool(p.name, args);
+            break;
+          default:
+            text = await callControlTool(p.name, args);
+            break;
         }
         return { content: [{ type: "text", text }] };
       } catch (e: unknown) { return { content: [{ type: "text", text: `Error: ${e}` }], isError: true }; }

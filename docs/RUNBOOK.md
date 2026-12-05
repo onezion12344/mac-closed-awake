@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.14.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.15.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -79,15 +79,25 @@ reachable, then replace `landing/product-video.mp4` and the poster.
 
 ### MCP server and skill
 
-- `bun run mcp/server.ts` exposes `mca_start`, `mca_stop`, `mca_status`, and the
-  workload tools `mca_declare_workload`, `mca_clear_workload`,
-  `mca_list_workloads` over stdio to agents.
-- Workload declarations are written atomically to
-  `agent-intents.json`; the app reads it on the 2 s agent tick. `mode` is
-  enforced as a QoS bias; `maxConcurrent` and `ttlSeconds` are advisory in the
-  sense that the app never kills a worker — it only expires the declaration.
+- `bun run mcp/server.ts` exposes `mca_start`, `mca_stop`, `mca_status`, the
+  workload tools `mca_declare_workload` / `mca_clear_workload` /
+  `mca_list_workloads`, plus `mca_capabilities` and `mca_control`.
+- When the app is running, the server reads its capability catalogue over
+  `control.sock` and advertises named tools for the whole app: status, session,
+  config, app rules, freeze/thaw/kill, agent rules, Focus, disk cleanup, sleep
+  blockers, licence, helper, Nuclear, open tab and quit. See
+  `docs/MCP-CONTROL.md`.
+- The socket is `srw-------` in the app-support directory; `AppControlServer`
+  checks `getpeereid` against the app uid. The app, not the MCP server, owns
+  every state change.
+- Workload declarations are written atomically to `agent-intents.json`; the app
+  reads it on the 2 s agent tick. `mode` is enforced as a QoS bias;
+  `maxConcurrent` and `ttlSeconds` are advisory in the sense that the app never
+  kills a worker — it only expires the declaration.
+- Destructive controls keep their UI guards (`confirm: true`, and Nuclear needs
+  `confirm: "shutdown"` / `"restart"`). Focus restore opens the in-app
+  challenge; there is no bypass tool.
 - `/sleep-control` is the Claude Code skill wrapper.
-- These are separate interfaces to the same app/helper backend.
 
 ---
 
@@ -127,7 +137,8 @@ Everything lives under:
 ├── vault/               # Focus Shield vaulted .app bundles
 ├── vault-manifest.json
 ├── agent-rules.json     # manual project/harness rules
-└── agent-intents.json   # agent-declared budgets, TTL-bounded
+├── agent-intents.json   # agent-declared budgets, TTL-bounded
+└── control.sock         # 0600 MCP control socket (app running)
 ```
 
 `MCA_CONFIG_DIR=/tmp/...` redirects all of them for a throwaway copy. The dev

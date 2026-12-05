@@ -96,6 +96,36 @@ quota — so the row shows what the agent promised but never kills a worker.
 There is no beta label now that the agent side exists; Auto for agent sessions
 is the remaining follow-up.
 
+### Every control is an MCP tool
+
+The app also serves a same-user Unix socket (`control.sock`, mode 0600). The MCP
+server reads the app's capability catalogue, so the whole control surface is
+callable by an agent, not just sleep and workload:
+
+- `mca_app_status` — session, config, helper, power, thermal, rules, agents,
+  focus, memory summary and frozen list.
+- `mca_session_start` / `mca_session_stop`; `mca_config_get` / `mca_config_set`.
+- `mca_rules_list` / `mca_rule_set` / `mca_rule_remove`.
+- `mca_workload_snapshot`, `mca_freeze_app`, `mca_unfreeze_app`,
+  `mca_unfreeze_all`, `mca_kill_app`.
+- `mca_agent_sessions`, `mca_agent_rule_set`, `mca_agent_rule_clear`, plus the
+  workload declaration tools.
+- `mca_focus_status` / `mca_focus_apps` / `mca_focus_start` / `mca_focus_stop` /
+  `mca_focus_set_challenge` / `mca_focus_set_grace` / `mca_focus_set_app_mode` /
+  `mca_focus_restore`.
+- `mca_disk_scan` / `mca_disk_delete` / `mca_disk_purge`.
+- `mca_blockers_list` / `mca_blocker_stop`.
+- `mca_licence_status` / `mca_licence_activate` / `mca_licence_deactivate`.
+- `mca_helper_status` / `mca_helper_install`; `mca_nuclear`;
+  `mca_open_tab`; `mca_quit`.
+- `mca_capabilities` lists the catalogue; `mca_control` runs any command
+  directly.
+
+Destructive commands keep their UI guards: `mca_kill_app`, disk delete/purge,
+blocker stop, Vault and quit need `confirm: true`; Nuclear needs the exact
+`confirm: "shutdown"` or `"restart"`. Focus restore still presents the in-app
+challenge. See `docs/MCP-CONTROL.md`.
+
 ## Workload, explained
 
 The Workload table is dense on purpose; here is what every control means.
