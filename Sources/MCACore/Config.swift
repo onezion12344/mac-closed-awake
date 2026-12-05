@@ -84,6 +84,12 @@ public struct AppConfig: Codable, Equatable {
     /// Extra early-warning thresholds; the 2% critical alert is always sent.
     public var batteryWarnPercents: [Int] = [3]
     public var forceSleep: Bool = false
+    /// While macOS Low Power Mode is on, render this app's UI without glass
+    /// blur or spring animations. The app is not itself in Low Power Mode, so
+    /// the preference is explicit; macOS reports the system state and the app
+    /// responds. Defaults to on: Low Power Mode is already a request to spend
+    /// less on background UI work.
+    public var lowMotionInLowPower: Bool = true
     /// How the ice layer looks over a frozen app. `.off` keeps freezing
     /// silent; `.frost` is the full crystals-and-cracks layer; `.edge` keeps
     /// the icy border with a clear centre; `.glass` is a clean tinted sheen.
@@ -126,7 +132,7 @@ public struct AppConfig: Codable, Equatable {
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case agentNativeRules
         case animationPolicy, batteryProtect, batteryNotify, batteryWarnPercents,
-             forceSleep, frostOverlay, frostEffect,
+             forceSleep, lowMotionInLowPower, frostOverlay, frostEffect,
              frostVisibility, frostAnimation, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, pinWindow, sleepGrace, thermalGuard, totalDuration,
@@ -141,6 +147,7 @@ public struct AppConfig: Codable, Equatable {
         batteryNotify = try known.decodeIfPresent(Bool.self, forKey: .batteryNotify) ?? true
         batteryWarnPercents = try known.decodeIfPresent([Int].self, forKey: .batteryWarnPercents) ?? [3]
         forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
+        lowMotionInLowPower = try known.decodeIfPresent(Bool.self, forKey: .lowMotionInLowPower) ?? true
         // Migrate the old boolean to the effect enum: false meant no overlay.
         let legacyOverlay = try known.decodeIfPresent(Bool.self, forKey: .frostOverlay)
         let effectRaw = try known.decodeIfPresent(String.self, forKey: .frostEffect)
@@ -183,6 +190,7 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(batteryNotify, forKey: AnyCodingKey("batteryNotify"))
         try c.encode(batteryWarnPercents, forKey: AnyCodingKey("batteryWarnPercents"))
         try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))
+        try c.encode(lowMotionInLowPower, forKey: AnyCodingKey("lowMotionInLowPower"))
         // Keep the boolean for older builds; the enum is the source of truth.
         try c.encode(frostEffect != .off, forKey: AnyCodingKey("frostOverlay"))
         try c.encode(frostEffect.rawValue, forKey: AnyCodingKey("frostEffect"))

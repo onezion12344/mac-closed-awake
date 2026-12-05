@@ -25,6 +25,7 @@ struct PopoverView: View {
         .frame(width: 340)
         .background(Theme.background)
         .preferredColorScheme(.dark)
+        .environment(\.mcaLowMotion, state.lowMotionActive)
     }
 
     private var content: some View {
@@ -197,6 +198,9 @@ struct PopoverView: View {
 struct CountdownRing: View {
     let snapshot: SessionSnapshot
 
+    @Environment(\.mcaLowMotion) private var lowMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var progress: Double {
         guard snapshot.kind == .timed, snapshot.totalDuration > 0 else {
             return snapshot.kind == .forever ? 1 : 0
@@ -212,6 +216,33 @@ struct CountdownRing: View {
         }
     }
 
+    private var isActive: Bool { snapshot.kind != .idle }
+    private var motionDisabled: Bool { reduceMotion || lowMotion }
+
+    private var statusText: String {
+        switch snapshot.kind {
+        case .idle: return "ready"
+        case .forever: return "forever"
+        case .timed: return "left"
+        }
+    }
+
+    private var sweepAnimation: Animation? {
+        motionDisabled ? nil : .easeOut(duration: 0.65)
+    }
+
+    private var scaleAnimation: Animation? {
+        motionDisabled ? nil : .spring(response: 0.38, dampingFraction: 0.62)
+    }
+
+    private var ringShadowColor: Color {
+        isActive ? Theme.gold.opacity(0.45) : Color.clear
+    }
+
+    private var ringShadowRadius: CGFloat {
+        isActive ? 7 : 0
+    }
+
     var body: some View {
         ZStack {
             Circle()
@@ -223,16 +254,20 @@ struct CountdownRing: View {
                     style: StrokeStyle(lineWidth: 10, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+                .shadow(color: ringShadowColor, radius: ringShadowRadius)
+                .animation(sweepAnimation, value: snapshot.kind)
             VStack(spacing: 1) {
                 Text(value)
                     .font(Theme.number(32))
                     .foregroundStyle(Theme.text)
-                Text(snapshot.kind == .idle ? "ready" : snapshot.kind == .forever ? "forever" : "left")
+                Text(statusText)
                     .font(Theme.label(10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
         }
         .frame(width: 146, height: 146)
+        .scaleEffect(isActive && !motionDisabled ? 1.03 : 1)
+        .animation(scaleAnimation, value: snapshot.kind)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Session \(value)")
     }

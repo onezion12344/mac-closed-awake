@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Low-motion mode is owned by `AppState.lowMotionActive` (macOS Low Power
+/// Mode + the user's preference). It is injected as an environment value so
+/// every glass surface can opt out of blur and spring animation without
+/// threading a Bool through each initializer.
+struct MCALowMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var mcaLowMotion: Bool {
+        get { self[MCALowMotionKey.self] }
+        set { self[MCALowMotionKey.self] = newValue }
+    }
+}
+
 /// The shared liquid-glass language: a translucent surface, a bright top edge,
 /// a soft dark bottom edge, and a restrained inner glow. Everything is static;
 /// only the selection pill and toggle knob animate.
@@ -33,10 +48,11 @@ struct LiquidGlassPanel: View {
     var material: Material = .ultraThinMaterial
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mcaLowMotion) private var lowMotion
 
     @ViewBuilder
     var body: some View {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), !lowMotion {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(.clear)
                 .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
@@ -44,9 +60,13 @@ struct LiquidGlassPanel: View {
                 .allowsHitTesting(false)
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            // Low Power Mode: no live blur and no translucent material. A
+            // near-opaque fill keeps the same silhouette at a fraction of the
+            // compositing cost.
+            let opaque = reduceTransparency || lowMotion
             shape
-                .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.97)) : AnyShapeStyle(material))
-                .overlay(shape.fill(tint.opacity(reduceTransparency ? 0.0 : 0.62)))
+                .fill(opaque ? AnyShapeStyle(tint.opacity(0.97)) : AnyShapeStyle(material))
+                .overlay(shape.fill(tint.opacity(opaque ? 0.0 : 0.62)))
                 .overlay(shape.fill(LiquidGlass.highlight))
                 .overlay(
                     shape.strokeBorder(LiquidGlass.edge, lineWidth: 1)
@@ -65,10 +85,11 @@ struct LiquidGlassCapsule: View {
     var tint: Color = Theme.surface
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mcaLowMotion) private var lowMotion
 
     @ViewBuilder
     var body: some View {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), !lowMotion {
             Capsule(style: .continuous)
                 .fill(.clear)
                 .glassEffect(
@@ -81,13 +102,14 @@ struct LiquidGlassCapsule: View {
                 .allowsHitTesting(false)
         } else {
             let shape = Capsule(style: .continuous)
+            let opaque = reduceTransparency || lowMotion
             shape
-                .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.96)) : AnyShapeStyle(.ultraThinMaterial))
+                .fill(opaque ? AnyShapeStyle(tint.opacity(0.96)) : AnyShapeStyle(.ultraThinMaterial))
                 .overlay(
                     shape.fill(
                         selected
                             ? AnyShapeStyle(LiquidGlass.selected)
-                            : AnyShapeStyle(tint.opacity(reduceTransparency ? 0.96 : 0.48))
+                            : AnyShapeStyle(tint.opacity(opaque ? 0.96 : 0.48))
                     )
                 )
                 .overlay(shape.fill(selected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LiquidGlass.highlight)))
@@ -115,10 +137,11 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
     @Namespace private var namespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mcaLowMotion) private var lowMotion
 
     var body: some View {
         Group {
-            if #available(macOS 26.0, *) {
+            if #available(macOS 26.0, *), !lowMotion {
                 GlassEffectContainer(spacing: 4) {
                     controlContent
                         .glassEffect(.regular, in: .capsule)
@@ -131,7 +154,7 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
                     }
             }
         }
-        .animation(reduceMotion ? nil : LiquidGlass.spring, value: selection)
+        .animation(reduceMotion || lowMotion ? nil : LiquidGlass.spring, value: selection)
     }
 
     private var controlContent: some View {
@@ -139,7 +162,7 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let isSelected = selection == option
                 Button {
-                    if reduceMotion {
+                    if reduceMotion || lowMotion {
                         selection = option
                     } else {
                         withAnimation(LiquidGlass.spring) {
@@ -156,8 +179,12 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
                         .padding(.vertical, compact ? 4 : 5)
                         .background {
                             if isSelected {
-                                LiquidGlassCapsule(selected: true)
-                                    .matchedGeometryEffect(id: "selection", in: namespace)
+                                if lowMotion {
+                                    LiquidGlassCapsule(selected: true)
+                                } else {
+                                    LiquidGlassCapsule(selected: true)
+                                        .matchedGeometryEffect(id: "selection", in: namespace)
+                                }
                             }
                         }
                         .contentShape(Capsule(style: .continuous))
@@ -177,9 +204,11 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
 struct LiquidChoiceBackground: View {
     var selected: Bool
 
+    @Environment(\.mcaLowMotion) private var lowMotion
+
     @ViewBuilder
     var body: some View {
-        if #available(macOS 26.0, *), selected {
+        if #available(macOS 26.0, *), selected, !lowMotion {
             // Native Liquid Glass on macOS 26. Dense table rows only pay for
             // the selected pill; the unselected pills use a static gradient.
             Capsule(style: .continuous)
@@ -240,9 +269,11 @@ private struct LiquidGlassPanelModifier: ViewModifier {
     var cornerRadius: CGFloat
     var tint: Color
 
+    @Environment(\.mcaLowMotion) private var lowMotion
+
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), !lowMotion {
             content
                 .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
                 .shadow(color: Color.black.opacity(0.30), radius: 16, y: 10)
@@ -271,9 +302,11 @@ struct LiquidButtonSurface: ViewModifier {
     var tint: Color?
     var cheap: Bool
 
+    @Environment(\.mcaLowMotion) private var lowMotion
+
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), !cheap {
+        if #available(macOS 26.0, *), !cheap, !lowMotion {
             content
                 .glassEffect(
                     tint.map { Glass.regular.tint($0).interactive() }

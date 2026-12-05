@@ -24,9 +24,31 @@ composing native effects for every row was what made the window server work
 hard; the table container and the selected rule pill still carry the native
 material.
 
+## Low Motion in Low Power Mode
+
+macOS Low Power Mode is a system state, not a per-app one, so the app offers an
+explicit preference on the Timer page: **Low Motion in Low Power Mode** (on by
+default). While it is on and Low Power Mode is active:
+
+- `glassEffect`, `GlassEffectContainer`, blur materials and moving native-glass
+  pills are replaced by the static opaque fallback.
+- Sidebar and segmented selections change without the spring; the sidebar pill
+  is not even moved with `matchedGeometryEffect`.
+- The Timer start sweep is skipped.
+- The dense Workload table keeps its lazy rows and cheap row actions.
+
+The state comes from the helper's `pmset` reading, falling back to
+`ProcessInfo.isLowPowerModeEnabled` when the helper cannot answer. Switching the
+preference or the system state updates the environment live; no relaunch is
+needed. `mca_config_set` accepts `lowMotionInLowPower`.
+
 ## Motion
 
 - One spring: `.spring(response: 0.34, dampingFraction: 0.80)`.
+- Starting a keep-awake session sweeps the countdown ring from empty to the
+  selected duration over 0.65 s and lifts the ring 3%; stopping drains it. The
+  per-second countdown itself is not animated, so the ring never lags the
+  clock.
 - The selected segmented pill and sidebar selection slide with
   `matchedGeometryEffect`; this is the Telegram-style switcher behaviour.
 - Reduce Motion switches immediately.
@@ -65,5 +87,9 @@ system-level slowness from disk pressure is separate from the glass.
 - Timer layout: at 900 pt the settings are visible below the compact hero; at
   1347 pt they sit beside it. The old full-height hero that pushed settings
   under the fold is gone.
-- 221 tests / 39 suites pass.
+- Low Motion screenshot at 1347 pt: static opaque surfaces, full ring
+  immediately after starting, and the "Low Motion is active" note.
+- Timer start animation caught mid-sweep at 0.1 s in a normal-mode screenshot;
+  the ring was partially filled while the digits already read 1:00:00.
+- 222 tests / 39 suites pass.
 - No private API; deployment target remains macOS 14.

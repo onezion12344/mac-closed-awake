@@ -354,6 +354,12 @@ public final class SessionStore {
         emit()
     }
 
+    public func setLowMotionInLowPower(_ enabled: Bool) {
+        config.lowMotionInLowPower = enabled
+        saveConfig()
+        emit()
+    }
+
     public func setBatteryWarnPercents(_ percents: [Int]) {
         let clean = Array(Set(percents.filter { $0 > 2 && $0 <= 99 })).sorted(by: >)
         config.batteryWarnPercents = clean

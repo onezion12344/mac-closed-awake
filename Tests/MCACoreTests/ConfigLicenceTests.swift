@@ -24,6 +24,7 @@ struct AppConfigTests {
         #expect(config.animationPolicy == "strict")
         #expect(config.batteryProtect == true)
         #expect(config.forceSleep == false)
+        #expect(config.lowMotionInLowPower == true)
         #expect(config.isAwake == false)
         #expect(config.isPro == false)
         #expect(config.keepDisplayAwake == true)
@@ -57,6 +58,7 @@ struct AppConfigTests {
             config.animationPolicy = "visible"
             config.batteryProtect = false
             config.forceSleep = true
+            config.lowMotionInLowPower = false
             config.isAwake = true
             config.isPro = true
             config.keepDisplayAwake = false
@@ -102,6 +104,18 @@ struct AppConfigTests {
             #expect(futureObject?["enabled"] as? Bool == true)
             #expect((futureObject?["levels"] as? [Any])?.count == 3)
             #expect(object["animationPolicy"] as? String == "strict")
+        }
+    }
+
+    @Test("low-motion preference defaults on for configs written before it existed")
+    func lowMotionDefaultsOnForOlderConfigs() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("config.json")
+            try Data(#"{"remaining": 42}"#.utf8).write(to: url)
+
+            let loaded = try AppConfig.load(from: url)
+
+            #expect(loaded.lowMotionInLowPower == true)
         }
     }
 

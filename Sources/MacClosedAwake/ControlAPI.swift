@@ -359,6 +359,8 @@ final class AppControlAPI {
             state.setBatteryProtect(try bool(value, key))
         case "batteryNotify":
             state.setBatteryNotify(try bool(value, key))
+        case "lowMotionInLowPower":
+            state.setLowMotionInLowPower(try bool(value, key))
         case "forceSleep":
             state.setForceSleep(try bool(value, key))
         case "sleepGrace":

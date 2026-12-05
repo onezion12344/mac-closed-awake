@@ -57,6 +57,7 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
         .preferredColorScheme(.dark)
+        .environment(\.mcaLowMotion, state.lowMotionActive)
         .onAppear {
             if let requested = state.consumeRequestedTab() {
                 tab = requested
@@ -103,24 +104,12 @@ struct DashboardView: View {
                     .padding(.vertical, 7)
                     .background {
                         if tab == item {
-                            // A moving native glass panel re-blurs on every
-                            // spring frame. The selection is a cheap static
-                            // glass gradient with the same highlight/edge;
-                            // only the geometry moves.
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0.10), Theme.surface.opacity(0.74)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                                )
-                                .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
-                                .matchedGeometryEffect(id: "sidebarSelection", in: sidebarNamespace)
+                            if state.lowMotionActive {
+                                sidebarSelectionPill
+                            } else {
+                                sidebarSelectionPill
+                                    .matchedGeometryEffect(id: "sidebarSelection", in: sidebarNamespace)
+                            }
                         }
                     }
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -146,7 +135,29 @@ struct DashboardView: View {
         }
         .frame(width: 180)
         .background(Theme.background)
-        .animation(reduceMotion ? nil : LiquidGlass.spring, value: tab)
+        .animation(
+            reduceMotion || state.lowMotionActive ? nil : LiquidGlass.spring,
+            value: tab
+        )
+    }
+
+    /// A moving native glass panel re-blurs on every spring frame. The
+    /// selection is a cheap static gradient with the same highlight/edge; only
+    /// the geometry moves, and in Low Motion it does not even move.
+    private var sidebarSelectionPill: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), Theme.surface.opacity(0.74)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
     }
 
     private var header: some View {

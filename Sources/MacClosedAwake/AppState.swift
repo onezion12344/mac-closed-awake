@@ -39,6 +39,16 @@ final class AppState: ObservableObject {
     @Published private(set) var assertionsUpdated: Date?
     @Published private(set) var helperSleepDisabled: Bool?
     @Published private(set) var lowPowerMode: Bool?
+    /// True when macOS Low Power Mode is on and the app's low-motion
+    /// preference is enabled. The helper is authoritative; if it cannot
+    /// answer, ProcessInfo still reports the system state.
+    var lowMotionActive: Bool {
+        // QA hook, matching MCA_SMOKE_TAB: lets a screenshot run exercise the
+        // low-motion surface without changing the Mac's power settings.
+        if ProcessInfo.processInfo.environment["MCA_LOW_MOTION"] == "1" { return true }
+        guard config.lowMotionInLowPower else { return false }
+        return lowPowerMode ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
     @Published private(set) var helperError: String?
     @Published private(set) var thermalLevel: ThermalLevel
     @Published private(set) var powerSnapshot: PowerSnapshot?
@@ -581,6 +591,10 @@ final class AppState: ObservableObject {
     /// changing one must not reset the others.
     func setBatteryNotify(_ enabled: Bool) {
         setConfig { $0.setBatteryNotify(enabled) }
+    }
+
+    func setLowMotionInLowPower(_ enabled: Bool) {
+        setConfig { $0.setLowMotionInLowPower(enabled) }
     }
 
     func toggleBatteryWarnPercent(_ percent: Int) {

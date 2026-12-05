@@ -174,6 +174,24 @@ struct TimerTab: View {
                             .font(Theme.label(11, weight: .semibold))
                             .foregroundStyle(state.lowPowerMode == true ? Theme.teal : Theme.muted)
                     }
+                    Divider().overlay(Theme.border)
+                    settingToggle(
+                        title: "Low Motion in Low Power Mode",
+                        detail: "Turns off glass blur and spring animations in this app while macOS Low Power Mode is on.",
+                        isOn: Binding(
+                            get: { state.config.lowMotionInLowPower },
+                            set: { state.setLowMotionInLowPower($0) }
+                        )
+                    )
+                    if state.lowMotionActive {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bolt.batteryblock.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Low Motion is active — glass blur and spring animations are off.")
+                                .font(Theme.label(9, weight: .medium))
+                        }
+                        .foregroundStyle(Theme.teal)
+                    }
                 }
             }
 
