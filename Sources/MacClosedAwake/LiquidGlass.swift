@@ -40,7 +40,7 @@ struct LiquidGlassPanel: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(.clear)
                 .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-                .shadow(color: Color.black.opacity(0.18), radius: 10, y: 5)
+                .shadow(color: Color.black.opacity(0.26), radius: 12, y: 7)
                 .allowsHitTesting(false)
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -77,6 +77,7 @@ struct LiquidGlassCapsule: View {
                         : .regular,
                     in: .capsule
                 )
+                .shadow(color: Color.black.opacity(0.24), radius: 7, y: 3)
                 .allowsHitTesting(false)
         } else {
             let shape = Capsule(style: .continuous)
@@ -116,6 +117,24 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                GlassEffectContainer(spacing: 4) {
+                    controlContent
+                        .glassEffect(.regular, in: .capsule)
+                        .shadow(color: Color.black.opacity(0.24), radius: 8, y: 4)
+                }
+            } else {
+                controlContent
+                    .background {
+                        LiquidGlassCapsule(tint: Theme.surface)
+                    }
+            }
+        }
+        .animation(reduceMotion ? nil : LiquidGlass.spring, value: selection)
+    }
+
+    private var controlContent: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
                 let isSelected = selection == option
@@ -149,10 +168,6 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
             }
         }
         .padding(3)
-        .background {
-            LiquidGlassCapsule(tint: Theme.surface)
-        }
-        .animation(reduceMotion ? nil : LiquidGlass.spring, value: selection)
     }
 }
 
@@ -170,6 +185,7 @@ struct LiquidChoiceBackground: View {
             Capsule(style: .continuous)
                 .fill(.clear)
                 .glassEffect(.regular.tint(Theme.gold.opacity(0.50)).interactive(), in: .capsule)
+                .shadow(color: Color.black.opacity(0.20), radius: 5, y: 2)
                 .allowsHitTesting(false)
         } else {
             let shape = Capsule(style: .continuous)
@@ -216,5 +232,73 @@ extension View {
     /// answer field should look unmistakably like a field.
     func liquidGlassField(cornerRadius: CGFloat = 9) -> some View {
         modifier(LiquidGlassFieldModifier(cornerRadius: cornerRadius))
+    }
+}
+
+
+private struct LiquidGlassPanelModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var tint: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+                .shadow(color: Color.black.opacity(0.30), radius: 16, y: 10)
+        } else {
+            content.background {
+                LiquidGlassPanel(cornerRadius: cornerRadius, tint: tint)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Apply the panel material to the view itself, not to a background shape.
+    /// The native Liquid Glass renderer needs the content in the glass view to
+    /// get its floating shadow and specular edge.
+    func liquidGlassPanel(cornerRadius: CGFloat = 14, tint: Color = Theme.card) -> some View {
+        modifier(LiquidGlassPanelModifier(cornerRadius: cornerRadius, tint: tint))
+    }
+}
+
+/// A button surface applied to the label itself, so the native glass renderer
+/// sees the content and gives it the floating shadow/edge rather than a flat
+/// background plate. Dense table rows use `cheap` and get a static gradient.
+struct LiquidButtonSurface: ViewModifier {
+    var cornerRadius: CGFloat
+    var tint: Color?
+    var cheap: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !cheap {
+            content
+                .glassEffect(
+                    tint.map { Glass.regular.tint($0).interactive() }
+                        ?? Glass.regular.interactive(),
+                    in: .rect(cornerRadius: cornerRadius)
+                )
+                .shadow(color: Color.black.opacity(0.28), radius: 8, y: 4)
+        } else {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            content
+                .background {
+                    shape
+                        .fill(
+                            tint.map { AnyShapeStyle($0.opacity(0.88)) }
+                                ?? AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.075), Theme.surface.opacity(0.80)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        )
+                        .overlay(shape.fill(LiquidGlass.highlight))
+                        .overlay(shape.strokeBorder(LiquidGlass.edge, lineWidth: 1))
+                }
+        }
     }
 }

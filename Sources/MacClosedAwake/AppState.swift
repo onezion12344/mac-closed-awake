@@ -75,6 +75,7 @@ final class AppState: ObservableObject {
     private var healthTimer: Timer?
     private var memoryTimer: Timer?
     private var refreshingHelper = false
+    private var tabActivityGeneration = 0
 
     /// The ice overlay is created on first use; it adds no observers or windows
     /// until an app is actually frozen.
@@ -253,8 +254,21 @@ final class AppState: ObservableObject {
     /// gigabytes of caches at every window open made the app feel heavy for
     /// data nobody was looking at.
     func setVisibleTab(_ tab: DashboardTab) {
+        guard visibleTab != tab else { return }
         visibleTab = tab
-        applyTabActivity()
+        // Let the first frame of the new tab land before starting process
+        // scans, focus-app discovery or a disk sweep. The loads still run;
+        // they no longer make the sidebar click feel blocked.
+        let generation = (tabActivityGeneration &+ 1)
+        tabActivityGeneration = generation
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard let self,
+                  self.tabActivityGeneration == generation,
+                  self.visibleTab == tab
+            else { return }
+            self.applyTabActivity()
+        }
     }
 
     /// A covered, minimised or other-Space window cannot be looked at, so

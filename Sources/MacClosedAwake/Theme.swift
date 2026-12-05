@@ -45,9 +45,7 @@ struct Card<Content: View>: View {
         content
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                LiquidGlassPanel(cornerRadius: 12)
-            }
+            .liquidGlassPanel(cornerRadius: 12)
     }
 }
 
@@ -102,27 +100,6 @@ struct BannerView: View {
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
-    @ViewBuilder
-    private var primaryBackground: some View {
-        if #available(macOS 26.0, *) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(.clear)
-                .glassEffect(.regular.tint(Theme.gold.opacity(0.52)).interactive(), in: .rect(cornerRadius: 9))
-                .allowsHitTesting(false)
-        } else {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(LiquidGlass.selected)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(LiquidGlass.highlight)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                )
-                .shadow(color: Theme.gold.opacity(0.28), radius: 8, y: 3)
-        }
-    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -130,9 +107,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Color(hex: 0x1A1206))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background {
-                primaryBackground
-            }
+            .modifier(LiquidButtonSurface(cornerRadius: 9, tint: Theme.gold, cheap: false))
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
@@ -150,28 +125,6 @@ struct SecondaryButtonStyle: ButtonStyle {
         self.cheap = cheap
     }
 
-    @ViewBuilder
-    private var secondaryBackground: some View {
-        if #available(macOS 26.0, *), !cheap {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(.clear)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 8))
-                .allowsHitTesting(false)
-        } else {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.075), Theme.surface.opacity(0.80)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                )
-        }
-    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -179,9 +132,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background {
-                secondaryBackground
-            }
+            .modifier(LiquidButtonSurface(cornerRadius: 8, tint: nil, cheap: cheap))
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.82 : 1)

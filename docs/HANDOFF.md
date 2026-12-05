@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.18.0**, macOS 14+, 221 tests / 39 suites.
+**Current:** Native 2.0, version **2.18.1**, macOS 14+, 221 tests / 39 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links, the fixed Codex film, agent-declared
 workload budgets, and the full MCP control plane are live. Remaining: a
@@ -101,7 +101,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.18.0`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Default** rules, and the native
+- **GitHub release `v2.18.1`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Default** rules, and the native
   Liquid Glass interface); `releases/latest` resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
@@ -128,6 +128,7 @@ with a 15 s artifact-settle delay.
   instead of storing a fourth mode, so macOS schedules the app normally. The
   same choice is available on agent sessions and through `mca_rule_set` /
   `mca_agent_rule_set` with `mode: "default"`.
+- **Timer layout:** at ≥1000 pt the power settings sit beside the timer; below that the timer uses a compact hero band and the settings follow and are visible. The full-height spacer that pushed them under the fold is gone.
 - **Liquid Glass:** on macOS 26 the app calls native `glassEffect` for panels,
   capsules, buttons and the moving segmented selection; toggles are native
   `.switch`. Dense table row pills/actions use a cheap static gradient, and

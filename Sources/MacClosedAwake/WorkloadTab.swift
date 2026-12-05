@@ -984,9 +984,7 @@ struct WorkloadSettingsPanel: View {
         }
         .padding(18)
         .frame(width: 360)
-        .background {
-            LiquidGlassPanel(cornerRadius: 18, tint: Theme.background)
-        }
+        .liquidGlassPanel(cornerRadius: 18, tint: Theme.background)
         .preferredColorScheme(.dark)
     }
 

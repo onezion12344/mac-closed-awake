@@ -86,13 +86,10 @@ struct DashboardView: View {
 
             ForEach(DashboardTab.allCases) { item in
                 Button {
-                    if reduceMotion {
-                        tab = item
-                    } else {
-                        withAnimation(LiquidGlass.spring) {
-                            tab = item
-                        }
-                    }
+                    // Switch content immediately. The spring is scoped to the
+                    // sidebar below; animating the whole tab tree made the
+                    // table re-layout and re-composite while it slid.
+                    tab = item
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: item.icon)
@@ -106,7 +103,23 @@ struct DashboardView: View {
                     .padding(.vertical, 7)
                     .background {
                         if tab == item {
-                            LiquidGlassPanel(cornerRadius: 9, tint: Theme.surface)
+                            // A moving native glass panel re-blurs on every
+                            // spring frame. The selection is a cheap static
+                            // glass gradient with the same highlight/edge;
+                            // only the geometry moves.
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.10), Theme.surface.opacity(0.74)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                                )
+                                .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
                                 .matchedGeometryEffect(id: "sidebarSelection", in: sidebarNamespace)
                         }
                     }
@@ -133,6 +146,7 @@ struct DashboardView: View {
         }
         .frame(width: 180)
         .background(Theme.background)
+        .animation(reduceMotion ? nil : LiquidGlass.spring, value: tab)
     }
 
     private var header: some View {

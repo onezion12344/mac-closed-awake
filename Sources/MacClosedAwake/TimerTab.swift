@@ -13,36 +13,54 @@ struct TimerTab: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // Wide windows put the power settings beside the timer, so the
+            // timer can stay vertically centred and the settings are not
+            // pushed under the fold. Narrow windows keep the timer centred in
+            // a capped hero area and let the settings follow below.
+            let wide = proxy.size.width >= 1_000
             ScrollView {
-                VStack(spacing: 24) {
-                    // The timer and the session controls are the product's
-                    // front page. Keep their centre on the content centre as
-                    // the window grows and shrinks; the secondary power
-                    // settings live below the fold so they cannot push the
-                    // core off-centre.
-                    coreBlock(width: proxy.size.width)
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: proxy.size.height,
-                            alignment: .center
-                        )
-                    secondaryContent
-                        .frame(maxWidth: 760)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 24)
+                if wide {
+                    HStack(alignment: .center, spacing: 28) {
+                        coreBlock(width: proxy.size.width)
+                        secondaryContentBlock
+                            .frame(width: 350)
+                    }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: proxy.size.height,
+                        alignment: .center
+                    )
+                    .padding(.horizontal, 24)
+                } else {
+                    VStack(spacing: 24) {
+                        coreBlock(width: proxy.size.width)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: min(proxy.size.height * 0.52, 360),
+                                alignment: .center
+                            )
+                        secondaryContentBlock
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
         }
     }
 
+    private var secondaryContentBlock: some View {
+        secondaryContent
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+    }
+
     @ViewBuilder
     private func coreBlock(width: CGFloat) -> some View {
-        let wide = width >= 760
+        let wide = width >= 520
         Group {
             if wide {
-                HStack(alignment: .center, spacing: 32) {
+                HStack(alignment: .center, spacing: 20) {
                     ringColumn
                     controlsColumn
                 }
@@ -55,7 +73,7 @@ struct TimerTab: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
     }
 
     private var ringColumn: some View {
@@ -66,7 +84,7 @@ struct TimerTab: View {
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
         }
-        .frame(width: 190)
+        .frame(width: 160)
     }
 
     private var controlsColumn: some View {
@@ -108,7 +126,7 @@ struct TimerTab: View {
                 .disabled(state.busy.contains("session"))
             }
         }
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 420)
     }
 
     private var secondaryContent: some View {

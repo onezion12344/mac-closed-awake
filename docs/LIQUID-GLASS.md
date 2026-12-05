@@ -1,6 +1,6 @@
 # Liquid Glass
 
-2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. The
+2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. Updated in 2.18.1 with floating button surfaces and the compact Timer layout. The
 earlier revision replaced the system controls with a custom approximation and
 was wrong: the app now calls SwiftUI's native `glassEffect` API for panels,
 capsules and buttons, and uses the native switch style for toggles. macOS
@@ -10,9 +10,9 @@ capsules and buttons, and uses the native switch style for toggles. macOS
 
 | Piece | Implementation on macOS 26 |
 |---|---|
-| Cards and panels | `.glassEffect(.regular, in: .rect(cornerRadius:))` (`LiquidGlassPanel`). |
+| Cards and panels | `.glassEffect(.regular, in: .rect(cornerRadius:))` applied to the content (`liquidGlassPanel`), plus a floating shadow and rim. |
 | Segmented controls | The outer capsule and the sliding selected pill both use `.glassEffect`; the pill still moves with `matchedGeometryEffect` and the project spring. |
-| Buttons | Native glass backgrounds; primary buttons add a gold tint, secondary buttons stay clear. |
+| Buttons | Native glass is applied to the button label itself, so it floats with the label; primary buttons add a gold tint, secondary buttons stay clear. Dense row actions opt out. |
 | Toggles | Restored to native `.toggleStyle(.switch)`; the system renders its Liquid Glass switch. |
 | Sidebar | Native glass selection pill with the same sliding spring. |
 | Search/licence fields | Native glass background behind a plain text field. |
@@ -42,19 +42,28 @@ native-glass pass — the glass no longer swallows the click.
 ## Performance
 
 - `LazyVStack` for the Workload table; `Focus` was already lazy.
+- Sidebar switching does not animate the tab tree. The spring is scoped to the
+  sidebar selection, and that selection is a static glass gradient rather than
+  a native glass panel that would re-blur every frame. Heavy tab loads yield
+  for 80 ms before starting.
 - Unselected row pills and row action buttons use static gradients instead of
   per-row native glass.
 - One `glassEffect` per panel/control, not per text label.
-- Measured on 2.18.0: idle app CPU ~2.2%, not a continuous animation loop.
+- Measured on 2.18.x: idle app CPU ~2.2%, not a continuous animation loop.
+- Sidebar tab changes no longer re-layout/re-composite the incoming table
+  under the spring.
 
 The Mac still has very little free disk space (the app itself warns at ≥90%);
 system-level slowness from disk pressure is separate from the glass.
 
 ## Verification
 
-- 2.18.0 screenshots: Workload table at 964 pt and full width, native gold
+- 2.18.1 screenshots: Workload table at 964 pt and full width, native gold
   selected pills, sidebar glass, Freeze/Kill buttons.
 - Mouse-click test on Timer: 1 hour and 2 hours both changed the session;
   Restore Sleep returned to normal.
+- Timer layout: at 900 pt the settings are visible below the compact hero; at
+  1347 pt they sit beside it. The old full-height hero that pushed settings
+  under the fold is gone.
 - 221 tests / 39 suites pass.
 - No private API; deployment target remains macOS 14.
