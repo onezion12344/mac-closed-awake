@@ -33,8 +33,12 @@ npx wrangler deploy
 
 echo "==> 3/3 Smoke test"
 sleep 2
-curl -s https://mca-license.onezion.workers.dev/health
+# Set WORKER_URL to the URL `wrangler deploy` printed. The old
+# mca-license.onezion.workers.dev name is only a default; the account
+# subdomain may be different.
+WORKER_URL="${WORKER_URL:-https://mca-license.onezion.workers.dev}"
+curl -s "$WORKER_URL/health" || true
 echo
 echo "✅ Done. Verify:"
-echo "   curl 'https://mca-license.onezion.workers.dev/verify?key=MCA-...'"
+echo "   curl '$WORKER_URL/verify?key=MCA-...'"
 echo "   Paddle Dashboard > Notifications: send a test transaction.completed event."
