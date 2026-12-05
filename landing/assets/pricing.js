@@ -8,10 +8,13 @@
  * OWNER SETUP — after the Paddle account exists:
  *   1. Paddle > Catalog > Products: create "MacClosedAwake Pro" and
  *      "MacClosedAwake Lifetime" as one-time prices in USD.
- *        Pro      $19.99  (launch $12.99)
- *        Lifetime $49.99  (launch $34.99)
- *      Copy each price ID (starts with pri_) into PRICE_ID_PRO and
- *      PRICE_ID_LIFETIME below.
+ *      Start with the launch prices the page shows:
+ *        Pro      $12.99  (regular $19.99)
+ *        Lifetime $34.99  (regular $49.99)
+ *      Copy each launch price ID (starts with pri_) into PRICE_ID_PRO and
+ *      PRICE_ID_LIFETIME below. After launch, create the regular prices and
+ *      swap the two IDs; the page keeps the crossed-out regular price as the
+ *      anchor.
  *   2. Paddle > Developer Tools > Authentication: copy the client-side token.
  *      Sandbox tokens start with test_, live tokens with live_. Paste it into
  *      PADDLE_CLIENT_TOKEN.
