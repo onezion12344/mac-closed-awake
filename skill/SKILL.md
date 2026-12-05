@@ -1,7 +1,7 @@
 ---
 name: mca
 description: Keep Mac awake — even with lid closed. No sleep, ever. Uses privileged helper for password-free operation. Trigger: "不睡觉", "防睡眠", "合盖不睡", "keep awake", "prevent sleep", "never sleep", "mca".
-version: "1.2.0"
+version: "1.3.0"
 ---
 
 # MacClosedAwake

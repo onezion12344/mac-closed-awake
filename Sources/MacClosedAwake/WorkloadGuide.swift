@@ -34,6 +34,7 @@ struct WorkloadGuideView: View {
                         ("Eco", "Nudges this app and every helper it spawned toward the efficiency cores. Cooler and easier on the battery."),
                         ("Full", "Restores the normal macOS scheduler. macOS has no API to pin an app to performance cores, so Full means “not demoted”, not “maximum power”."),
                         ("Auto", "Eco while the app is in the background, Full when it is in front. Part of Pro."),
+                        ("Default", "No preference: remove the rule and let macOS schedule the app normally. The live badge still shows what the kernel is doing."),
                     ])
                     section(
                         icon: "link",

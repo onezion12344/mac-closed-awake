@@ -485,7 +485,11 @@ final class AppControlAPI {
     private func setRule(_ args: [String: Any]) async throws -> [String: Any] {
         let bundleId = try string(args["bundle_id"], "bundle_id")
         let name = (args["name"] as? String) ?? bundleId
-        let mode = try ruleMode(args["mode"])
+        if try isDefaultMode(args["mode"]) {
+            let removed = await state.removeRule(bundleId: bundleId)
+            return ["result": removed ? "default" : "invalid", "rules": rulesObject()]
+        }
+        let mode = try appRuleMode(args["mode"])
         let result = await state.setRule(bundleId: bundleId, name: name, mode: mode)
         return ["result": ruleResultName(result), "rules": rulesObject()]
     }
@@ -498,7 +502,11 @@ final class AppControlAPI {
 
     private func setAgentRule(_ args: [String: Any]) async throws -> [String: Any] {
         let target = try agentTarget(args)
-        let mode = try ruleMode(args["mode"])
+        if try isDefaultMode(args["mode"]) {
+            let removed = await state.clearAgentRule(target: target)
+            return ["result": removed ? "default" : "invalid", "agents": agentsObject()]
+        }
+        let mode = try agentRuleMode(args["mode"])
         let result = await state.setAgentRule(target: target, mode: mode)
         return ["result": ruleResultName(result), "agents": agentsObject()]
     }
@@ -521,12 +529,24 @@ final class AppControlAPI {
         }
     }
 
-    private func ruleMode(_ value: Any?) throws -> RuleMode {
-        let raw = try string(value, "mode")
+    private func appRuleMode(_ value: Any?) throws -> RuleMode {
+        let raw = try string(value, "mode").lowercased()
+        guard let mode = RuleMode(rawValue: raw) else {
+            throw ControlFailure(code: "bad_request", message: "mode must be eco, full or auto.")
+        }
+        return mode
+    }
+
+    private func agentRuleMode(_ value: Any?) throws -> RuleMode {
+        let raw = try string(value, "mode").lowercased()
         guard let mode = RuleMode(rawValue: raw), mode != .auto else {
             throw ControlFailure(code: "bad_request", message: "mode must be eco or full.")
         }
         return mode
+    }
+
+    private func isDefaultMode(_ value: Any?) throws -> Bool {
+        try string(value, "mode").lowercased() == "default"
     }
 
     private func ruleResultName(_ result: RuleChangeResult) -> String {
@@ -799,7 +819,7 @@ final class AppControlAPI {
         capability("mca_config_get", "config.get", "Read the sanitised app configuration.", [:], false),
         capability("mca_config_set", "config.set", "Set one configuration key. Destructive settings are guarded by the same validation as the UI.", ["key": ["type": "string"], "value": [:]], false),
         capability("mca_rules_list", "rules.list", "List per-app Full/Eco/Auto rules.", [:], false),
-        capability("mca_rule_set", "rules.set", "Set an app rule by bundle id.", ["bundle_id": ["type": "string"], "name": ["type": "string"], "mode": ["type": "string", "enum": ["eco", "full", "auto"]]], false),
+        capability("mca_rule_set", "rules.set", "Set an app rule by bundle id.", ["bundle_id": ["type": "string"], "name": ["type": "string"], "mode": ["type": "string", "enum": ["eco", "full", "auto", "default"]]], false),
         capability("mca_rule_remove", "rules.remove", "Remove an app rule.", ["bundle_id": ["type": "string"]], false),
         capability("mca_workload_snapshot", "workload.snapshot", "Force a memory/CPU sample and return apps, rules and agent sessions.", [:], false),
         capability("mca_freeze_app", "workload.freeze", "SIGSTOP an app and its whole process tree.", ["name": ["type": "string"], "bundle_id": ["type": "string"]], false),
@@ -807,7 +827,7 @@ final class AppControlAPI {
         capability("mca_unfreeze_all", "workload.unfreeze_all", "Unfreeze every frozen app.", [:], false),
         capability("mca_kill_app", "workload.kill", "SIGTERM then SIGKILL an app tree. Requires confirm=true.", ["name": ["type": "string"], "bundle_id": ["type": "string"], "confirm": ["type": "boolean"]], true),
         capability("mca_agent_sessions", "agents.list", "List discovered agent sessions and their rules/declarations.", [:], false),
-        capability("mca_agent_rule_set", "agents.set_rule", "Set a manual Eco/Full rule for a session, project or harness.", ["scope": ["type": "string", "enum": ["session", "project", "harness"]], "value": ["type": "string"], "mode": ["type": "string", "enum": ["eco", "full"]]], false),
+        capability("mca_agent_rule_set", "agents.set_rule", "Set a manual Eco/Full rule, or Default to clear it, for a session, project or harness.", ["scope": ["type": "string", "enum": ["session", "project", "harness"]], "value": ["type": "string"], "mode": ["type": "string", "enum": ["eco", "full", "default"]]], false),
         capability("mca_agent_rule_clear", "agents.clear_rule", "Clear a manual agent rule.", ["scope": ["type": "string", "enum": ["session", "project", "harness"]], "value": ["type": "string"]], false),
         capability("mca_focus_status", "focus.status", "Focus Shield state: session, challenge, blocked/hidden/vaulted apps.", [:], false),
         capability("mca_focus_apps", "focus.apps", "Scan installed apps and report Vault eligibility.", [:], false),

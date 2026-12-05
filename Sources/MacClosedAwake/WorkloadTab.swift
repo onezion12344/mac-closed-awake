@@ -25,6 +25,7 @@ struct WorkloadTab: View {
         case eco = "Eco"
         case full = "Full"
         case auto = "Auto"
+        case noPreference = "Default"
 
         var id: String { rawValue }
     }
@@ -79,11 +80,11 @@ struct WorkloadTab: View {
     /// At the minimum window width the three rule segments do not fit in a
     /// column; the compact form keeps the same column and moves the choices
     /// into a menu.
-    private var showsCoreSegments: Bool { tableWidth >= 560 }
+    private var showsCoreSegments: Bool { tableWidth >= 600 }
     private var compactColumns: Bool { tableWidth < 500 }
     private var memoryWidth: CGFloat { compactColumns ? 58 : 74 }
     private var cpuWidth: CGFloat { compactColumns ? 40 : 50 }
-    private var coreWidth: CGFloat { showsCoreSegments ? 150 : 92 }
+    private var coreWidth: CGFloat { showsCoreSegments ? 190 : 92 }
     private var actionsWidth: CGFloat { compactColumns ? 98 : 124 }
     private var primaryActionWidth: CGFloat { compactColumns ? 60 : 76 }
     private var killActionWidth: CGFloat { compactColumns ? 34 : 44 }
@@ -193,6 +194,7 @@ struct WorkloadTab: View {
         case .eco: result = result.filter { $0.rule == .eco }
         case .full: result = result.filter { $0.rule == .full }
         case .auto: result = result.filter { $0.rule == .auto }
+        case .noPreference: result = result.filter { $0.rule == nil }
         }
         return result.sorted {
             switch sort {
@@ -554,13 +556,9 @@ struct WorkloadTab: View {
                             .buttonStyle(SecondaryButtonStyle())
                             .help("This rule is beyond the free limit. Setting Full makes it enforceable.")
                             .accessibilityLabel("Set Full for \(row.name)")
+                            defaultRuleButton(row: row, bundleId: bundleId)
                         } else {
                             modeControl(row: row, bundleId: bundleId)
-                        }
-                        if row.rule != nil {
-                            removeRuleButton(row: row, bundleId: bundleId)
-                        } else {
-                            Spacer().frame(width: 20)
                         }
                     }
                 } else {
@@ -600,15 +598,19 @@ struct WorkloadTab: View {
                     }
                 }
             }
-            if row.rule != nil {
-                Divider()
-                Button("Remove rule", role: .destructive) {
-                    Task { await state.removeRule(bundleId: bundleId, pids: []) }
+            Divider()
+            Button {
+                Task { await state.removeRule(bundleId: bundleId, pids: []) }
+            } label: {
+                if row.rule == nil {
+                    Label("Default", systemImage: "checkmark")
+                } else {
+                    Text("Default")
                 }
             }
         } label: {
             HStack(spacing: 3) {
-                Text(row.rule?.rawValue.capitalized ?? "Rule")
+                Text(row.rule?.rawValue.capitalized ?? "Default")
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7, weight: .bold))
             }
@@ -617,24 +619,10 @@ struct WorkloadTab: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Choose Eco, Full or Auto. Eco saves power; Full is the normal scheduler; Auto follows the front app.")
+        .help("Choose Full, Eco, Auto or Default. Default removes the rule and lets macOS schedule normally.")
         .accessibilityLabel("Core rule for \(row.name)")
     }
 
-    private func removeRuleButton(row: Row, bundleId: String) -> some View {
-        Button {
-            Task {
-                await state.removeRule(bundleId: bundleId, pids: [])
-            }
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .bold))
-        }
-        .buttonStyle(SecondaryButtonStyle())
-        .frame(width: 20)
-        .help("Remove this rule; the app returns to the normal macOS scheduler.")
-        .accessibilityLabel("Remove rule for \(row.name)")
-    }
 
     /// A bare binary has no bundle rule of its own; it follows the app that
     /// launched it. Offer that app's rule here instead of a no-op control.
@@ -679,12 +667,16 @@ struct WorkloadTab: View {
                     }
                 }
             }
-            if current != nil {
-                Divider()
-                Button("Remove rule", role: .destructive) {
-                    Task {
-                        await state.removeRule(bundleId: target.bundleId, pids: [])
-                    }
+            Divider()
+            Button {
+                Task {
+                    await state.removeRule(bundleId: target.bundleId, pids: [])
+                }
+            } label: {
+                if current == nil {
+                    Label("Default", systemImage: "checkmark")
+                } else {
+                    Text("Default")
                 }
             }
         } label: {
@@ -894,7 +886,34 @@ struct WorkloadTab: View {
                 .help(ruleHelp(mode))
                 .accessibilityLabel("Set \(mode.rawValue.capitalized) for \(row.name)")
             }
+            defaultRuleButton(row: row, bundleId: bundleId)
         }
+    }
+
+    /// The fourth choice: no preference. It removes the rule rather than
+    /// storing a "default" mode, so the app returns to the OS scheduler and
+    /// the row shows Default only because there is no rule.
+    private func defaultRuleButton(row: Row, bundleId: String) -> some View {
+        let selected = row.rule == nil
+        return Button {
+            Task { await state.removeRule(bundleId: bundleId, pids: []) }
+        } label: {
+            Text("Default")
+                .font(Theme.label(9, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    selected
+                        ? AnyShapeStyle(Theme.accent)
+                        : AnyShapeStyle(Theme.surface)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(state.busy.contains("rules"))
+        .help("Default — no preference. Remove the rule and let macOS schedule the app normally.")
+        .accessibilityLabel("Set Default for \(row.name)")
     }
 
     /// "via zsh · Orca Agents" for a binary started by a shell inside an app;

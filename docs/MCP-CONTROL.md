@@ -86,6 +86,7 @@ mca_workload_snapshot
 mca_freeze_app {"name":"Xcode"}
 mca_unfreeze_all
 mca_rule_set {"bundle_id":"com.apple.dt.Xcode","name":"Xcode","mode":"eco"}
+mca_rule_set {"bundle_id":"com.apple.dt.Xcode","name":"Xcode","mode":"default"}
 mca_agent_rule_set {"scope":"project","value":"/repo","mode":"eco"}
 mca_focus_set_app_mode {"bundle_id":"com.example.app","mode":"Vault","confirm":true}
 mca_open_tab {"tab":"Workload"}

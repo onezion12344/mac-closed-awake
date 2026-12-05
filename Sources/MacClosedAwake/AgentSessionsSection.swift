@@ -97,15 +97,6 @@ struct AgentSessionsSection: View {
             modeButtons(row)
             scopeMenu(row)
 
-            if let match = row.match {
-                Button("Clear") {
-                    Task { await state.clearAgentRule(target: match.target) }
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(state.busy.contains("agentRules"))
-                .help("Remove the rule and restore Full")
-                .accessibilityLabel("Clear agent rule for \(session.harness.displayName)")
-            }
         }
         .padding(.vertical, 2)
     }
@@ -160,6 +151,28 @@ struct AgentSessionsSection: View {
                 .buttonStyle(.plain)
                 .disabled(!state.isPro || state.busy.contains("agentRules"))
             }
+            let isDefault = row.match == nil
+            Button {
+                Task {
+                    await state.clearAgentRule(target: row.match?.target ?? scope(for: row))
+                }
+            } label: {
+                Text("Default")
+                    .font(Theme.label(9, weight: isDefault ? .semibold : .regular))
+                    .foregroundStyle(isDefault ? Color(hex: 0x1A1206) : Theme.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        isDefault
+                            ? AnyShapeStyle(Theme.accent)
+                            : AnyShapeStyle(Theme.surface)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(!state.isPro || state.busy.contains("agentRules"))
+            .help("Default — no manual preference. An agent declaration still applies if one exists.")
+            .accessibilityLabel("Set Default for \(row.session.harness.displayName)")
         }
     }
 

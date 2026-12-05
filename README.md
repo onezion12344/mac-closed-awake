@@ -70,7 +70,7 @@ Agents don't run as one process. Claude Code spawns node, ripgrep and tsserver; 
 spawns its own tree; a build adds workers. macOS schedules all of them with the same
 priority, so the app you're looking at competes with the one thinking in the background.
 
-The **Workload** tab assigns a core rule to the **app**, not a PID. The rule lives in a dedicated **Core** column beside the live kernel badge; a bare binary (for example `claude.exe`) cannot own a bundle rule, so its Core cell shows and edits the rule of the app that launched it — setting it there steers the whole terminal session. Eco runs `taskpolicy -b` on the app
+The **Workload** tab assigns a core rule to the **app**, not a PID. The rule lives in a dedicated **Core** column beside the live kernel badge; a bare binary (for example `claude.exe`) cannot own a bundle rule, so its Core cell shows and edits the rule of the app that launched it — setting it there steers the whole terminal session. **Default** means no preference: it removes the rule and lets macOS schedule the app normally. Eco runs `taskpolicy -b` on the app
 and every helper it spawns (background QoS, biased to the efficiency cores); Full runs
 `taskpolicy -B` and restores the OS default. Auto (Pro) follows the front app: front →
 Full, background → Eco. Manual rules are free for five apps.
@@ -139,6 +139,7 @@ The Workload table is dense on purpose; here is what every control means.
 | **Eco** | Bias the app and its helpers to the efficiency cores. Cooler, less battery. |
 | **Full** | Restore the normal macOS scheduler. This is **not** a performance-core pin — macOS has no API for that. |
 | **Auto** | Eco in the background, Full in front. Part of Pro. |
+| **Default** | No preference: removes the rule and returns the app to the normal macOS scheduler. The live badge still shows what the kernel is doing. |
 | **follows Orca** | A bare binary (for example `claude.exe`) has no app bundle, so it inherits the rule of the app that launched it. Set that app's rule from the same menu. |
 | **Freeze / Unfreeze** | Pauses the app and every child process. CPU drops to zero; **memory stays**. Unfreeze resumes the whole tree. A frozen app cannot answer its own Dock icon — recover it from Workload, the MacClosedAwake Dock menu, or the menu bar. |
 | **Unfreeze All** | Resumes every frozen app at once. |
