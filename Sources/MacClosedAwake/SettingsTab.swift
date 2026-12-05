@@ -81,7 +81,7 @@ struct SettingsTab: View {
 
                     HStack(spacing: 8) {
                         TextField("MCA-… activation code", text: $licence)
-                            .textFieldStyle(.roundedBorder)
+                            .liquidGlassField()
                         Button("Activate") {
                             state.activateLicence(licence)
                             if state.isPro { licence = "" }
@@ -179,7 +179,7 @@ struct SettingsTab: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-            .toggleStyle(.switch)
+            .toggleStyle(.liquidGlass)
             .tint(Theme.teal)
         }
     }
@@ -191,16 +191,15 @@ struct SettingsTab: View {
                     .font(Theme.label(12, weight: .medium))
                     .foregroundStyle(Theme.text)
 
-                Picker("Effect", selection: Binding(
-                    get: { state.config.frostEffect },
-                    set: { state.setFrostEffect($0) }
-                )) {
-                    ForEach(FrostEffect.allCases, id: \.self) { effect in
-                        Text(effect.title).tag(effect)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                LiquidSegmentedControl(
+                    options: FrostEffect.allCases,
+                    selection: Binding(
+                        get: { state.config.frostEffect },
+                        set: { state.setFrostEffect($0) }
+                    ),
+                    title: { $0.title },
+                    compact: true
+                )
 
                 Text(state.config.frostEffect.detail)
                     .font(Theme.label(10))
@@ -232,7 +231,7 @@ struct SettingsTab: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .toggleStyle(.switch)
+                .toggleStyle(.liquidGlass)
                 .tint(Theme.teal)
                 .disabled(!state.isPro)
 

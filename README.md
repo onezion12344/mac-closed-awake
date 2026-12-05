@@ -126,6 +126,14 @@ blocker stop, Vault and quit need `confirm: true`; Nuclear needs the exact
 `confirm: "shutdown"` or `"restart"`. Focus restore still presents the in-app
 challenge. See `docs/MCP-CONTROL.md`.
 
+## Liquid Glass
+
+The app uses one translucent material across cards, buttons, toggles, the
+sidebar and the segmented rule controls. The selection is a gold glass pill
+that slides with a restrained spring; Reduce Transparency and Reduce Motion
+fall back to a solid, immediate state. The dense process table stays flat on
+purpose so numbers remain easy to scan. See `docs/LIQUID-GLASS.md`.
+
 ## Workload, explained
 
 The Workload table is dense on purpose; here is what every control means.

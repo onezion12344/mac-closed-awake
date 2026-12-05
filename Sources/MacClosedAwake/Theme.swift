@@ -45,12 +45,9 @@ struct Card<Content: View>: View {
         content
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Theme.border, lineWidth: 1)
-            )
+            .background {
+                LiquidGlassPanel(cornerRadius: 12)
+            }
     }
 }
 
@@ -111,9 +108,22 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Color(hex: 0x1A1206))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Theme.accent)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LiquidGlass.selected)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(LiquidGlass.highlight)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                    )
+                    .shadow(color: Theme.gold.opacity(0.28), radius: 8, y: 3)
+            }
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(LiquidGlass.spring, value: configuration.isPressed)
     }
 }
 
@@ -124,13 +134,26 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Theme.border, lineWidth: 1)
-            )
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.surface.opacity(0.46))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(LiquidGlass.highlight)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.14), radius: 5, y: 2)
+            }
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(LiquidGlass.spring, value: configuration.isPressed)
     }
 }
 

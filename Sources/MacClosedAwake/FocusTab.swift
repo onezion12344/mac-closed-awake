@@ -233,7 +233,7 @@ struct FocusTab: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 TextField("Search apps or bundle IDs", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .liquidGlassField()
                 Button {
                     state.refreshRunningApps()
                     Task { await state.refreshFocusApps(force: true) }
@@ -426,12 +426,8 @@ struct FocusTab: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(
-                    selected
-                        ? AnyShapeStyle(Theme.accent)
-                        : AnyShapeStyle(Theme.surface)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background { LiquidChoiceBackground(selected: selected) }
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .help(help)
@@ -488,19 +484,15 @@ struct FocusTab: View {
                     Text("Challenge")
                         .font(Theme.label(11))
                         .foregroundStyle(Theme.muted)
-                    Picker(
-                        "Challenge",
+                    LiquidSegmentedControl(
+                        options: FocusChallenge.allCases,
                         selection: Binding(
                             get: { state.focusState.challenge },
                             set: { state.setFocusChallenge($0) }
-                        )
-                    ) {
-                        ForEach(FocusChallenge.allCases, id: \.self) { value in
-                            Text(value.rawValue.capitalized).tag(value)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                        ),
+                        title: { $0.rawValue.capitalized },
+                        compact: true
+                    )
                     .frame(maxWidth: 260)
                     Spacer(minLength: 0)
                 }

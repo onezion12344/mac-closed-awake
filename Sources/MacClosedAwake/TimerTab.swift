@@ -231,7 +231,7 @@ struct TimerTab: View {
                 get: { state.config.batteryNotify },
                 set: { state.setBatteryNotify($0) }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(.liquidGlass)
             .tint(Theme.teal)
             .labelsHidden()
         }
@@ -262,12 +262,8 @@ struct TimerTab: View {
                 .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(
-                    selected
-                        ? AnyShapeStyle(Theme.accent)
-                        : AnyShapeStyle(Theme.surface)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background { LiquidChoiceBackground(selected: selected) }
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .help("Send a low-battery reminder at \(percent)%.")
@@ -314,7 +310,7 @@ struct TimerTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.liquidGlass)
         .tint(Theme.teal)
     }
 }

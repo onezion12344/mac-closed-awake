@@ -27,6 +27,8 @@ struct DashboardView: View {
     @State private var tab: DashboardTab = DashboardView.initialTab
     @State private var showWorkloadSettings = false
     @State private var showWorkloadGuide = false
+    @Namespace private var sidebarNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The window's contentMinSize owns the real minimum; the view must only
     /// fill it. A view-level minHeight larger than the content area pushes the
@@ -85,7 +87,13 @@ struct DashboardView: View {
 
             ForEach(DashboardTab.allCases) { item in
                 Button {
-                    tab = item
+                    if reduceMotion {
+                        tab = item
+                    } else {
+                        withAnimation(LiquidGlass.spring) {
+                            tab = item
+                        }
+                    }
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: item.icon)
@@ -97,8 +105,27 @@ struct DashboardView: View {
                     .foregroundStyle(tab == item ? Theme.text : Theme.muted)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(tab == item ? Theme.surface : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background {
+                        if tab == item {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(Theme.surface.opacity(0.46))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(LiquidGlass.highlight)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                                )
+                                .matchedGeometryEffect(id: "sidebarSelection", in: sidebarNamespace)
+                                .shadow(color: Color.black.opacity(0.15), radius: 5, y: 2)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)

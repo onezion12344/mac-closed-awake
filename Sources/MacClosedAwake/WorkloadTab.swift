@@ -357,18 +357,22 @@ struct WorkloadTab: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Picker("Sort", selection: $sort) {
-                    ForEach(SortMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 200)
+                LiquidSegmentedControl(
+                    options: SortMode.allCases,
+                    selection: $sort,
+                    title: { $0.rawValue }
+                )
+                .frame(maxWidth: 230)
 
                 TextField("Search apps or bundle IDs", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 220)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background {
+                        LiquidGlassPanel(cornerRadius: 9, tint: Theme.surface)
+                    }
+                    .frame(maxWidth: 240)
 
                 Spacer(minLength: 0)
 
@@ -386,14 +390,13 @@ struct WorkloadTab: View {
                 Text("Core rule")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
-                Picker("Core rule", selection: $ruleFilter) {
-                    ForEach(RuleFilter.allCases) { filter in
-                        Text(filter.rawValue).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 240)
+                LiquidSegmentedControl(
+                    options: RuleFilter.allCases,
+                    selection: $ruleFilter,
+                    title: { $0.rawValue },
+                    compact: true
+                )
+                .frame(maxWidth: 390)
                 Spacer(minLength: 0)
             }
         }
@@ -874,12 +877,33 @@ struct WorkloadTab: View {
                     .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
-                    .background(
-                        selected
-                            ? AnyShapeStyle(Theme.accent)
-                            : AnyShapeStyle(Theme.surface)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background {
+                        if selected {
+                            Capsule(style: .continuous)
+                                .fill(LiquidGlass.selected)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .fill(Color.white.opacity(0.10))
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                                )
+                                .shadow(color: Theme.gold.opacity(0.20), radius: 5, y: 2)
+                        } else {
+                            Capsule(style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .fill(Theme.surface.opacity(0.46))
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                                )
+                        }
+                    }
+                    .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(state.busy.contains("rules"))
@@ -903,12 +927,33 @@ struct WorkloadTab: View {
                 .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(
-                    selected
-                        ? AnyShapeStyle(Theme.accent)
-                        : AnyShapeStyle(Theme.surface)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background {
+                    if selected {
+                        Capsule(style: .continuous)
+                            .fill(LiquidGlass.selected)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.10))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                            )
+                            .shadow(color: Theme.gold.opacity(0.20), radius: 5, y: 2)
+                    } else {
+                        Capsule(style: .continuous)
+                            .fill(.ultraThinMaterial)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .fill(Theme.surface.opacity(0.46))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                            )
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(state.busy.contains("rules"))
@@ -987,7 +1032,9 @@ struct WorkloadSettingsPanel: View {
         }
         .padding(18)
         .frame(width: 360)
-        .background(Theme.background)
+        .background {
+            LiquidGlassPanel(cornerRadius: 18, tint: Theme.background)
+        }
         .preferredColorScheme(.dark)
     }
 
@@ -997,16 +1044,15 @@ struct WorkloadSettingsPanel: View {
                 .font(Theme.label(12, weight: .medium))
                 .foregroundStyle(Theme.text)
 
-            Picker("Effect", selection: Binding(
-                get: { state.config.frostEffect },
-                set: { state.setFrostEffect($0) }
-            )) {
-                ForEach(FrostEffect.allCases, id: \.self) { effect in
-                    Text(effect.title).tag(effect)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            LiquidSegmentedControl(
+                options: FrostEffect.allCases,
+                selection: Binding(
+                    get: { state.config.frostEffect },
+                    set: { state.setFrostEffect($0) }
+                ),
+                title: { $0.title },
+                compact: true
+            )
 
             Text(state.config.frostEffect.detail)
                 .font(Theme.label(10))
@@ -1019,32 +1065,30 @@ struct WorkloadSettingsPanel: View {
                         .font(Theme.label(9))
                         .foregroundStyle(Theme.muted)
                         .frame(width: 62, alignment: .leading)
-                    Picker("Show", selection: Binding(
-                        get: { state.config.frostVisibility },
-                        set: { state.setFrostVisibility($0) }
-                    )) {
-                        ForEach(FrostVisibility.allCases, id: \.self) { value in
-                            Text(value.title).tag(value)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    LiquidSegmentedControl(
+                        options: FrostVisibility.allCases,
+                        selection: Binding(
+                            get: { state.config.frostVisibility },
+                            set: { state.setFrostVisibility($0) }
+                        ),
+                        title: { $0.title },
+                        compact: true
+                    )
                 }
                 HStack(spacing: 8) {
                     Text("Animation")
                         .font(Theme.label(9))
                         .foregroundStyle(Theme.muted)
                         .frame(width: 62, alignment: .leading)
-                    Picker("Animation", selection: Binding(
-                        get: { state.config.frostAnimation },
-                        set: { state.setFrostAnimation($0) }
-                    )) {
-                        ForEach(FrostAnimation.allCases, id: \.self) { value in
-                            Text(value.title).tag(value)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    LiquidSegmentedControl(
+                        options: FrostAnimation.allCases,
+                        selection: Binding(
+                            get: { state.config.frostAnimation },
+                            set: { state.setFrostAnimation($0) }
+                        ),
+                        title: { $0.title },
+                        compact: true
+                    )
                 }
             }
         }
@@ -1066,7 +1110,6 @@ struct WorkloadSettingsPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .toggleStyle(.switch)
-        .tint(Theme.teal)
+        .toggleStyle(.liquidGlass)
     }
 }
