@@ -342,7 +342,7 @@ struct WorkloadTab: View {
                     Text("\(state.rulesState.activeCount) of \(state.rulesState.limit) free app rules in use")
                         .font(Theme.label(12, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("Free covers manual Eco or Full for five apps. Auto follows the front app and is part of Pro. Rules beyond the free limit stay on disk but are shown locked and are never enforced.")
+                    Text("Free covers lid-close keep-awake, timers, Forever, and manual Eco or Full for five apps. Freeze, Kill, process trees, Auto and unlimited rules are Pro. Rules beyond the free limit stay on disk but are never enforced.")
                         .font(Theme.label(10))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -520,11 +520,13 @@ struct WorkloadTab: View {
             if let app = row.sample {
                 if row.partial {
                     Button("Finish freeze") { pendingAction = .freeze(app) }
+                        .disabled(!state.isPro)
                 }
                 if row.frozen || row.partial {
                     Button("Unfreeze") { Task { await state.thaw(name: app.name) } }
                 }
                 Button("Kill…") { pendingAction = .kill(app) }
+                    .disabled(!state.isPro)
             }
         }
     }
@@ -813,36 +815,59 @@ struct WorkloadTab: View {
         if let app = row.sample {
             let stopped = row.frozen || row.partial
             HStack(spacing: 4) {
-                Button(stopped ? "Unfreeze" : "Freeze") {
+                Button {
                     if stopped {
                         Task { await state.thaw(name: app.name) }
                     } else {
                         pendingAction = .freeze(app)
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(stopped ? "Unfreeze" : "Freeze")
+                        if !stopped && !state.isPro {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 7))
+                        }
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .frame(width: primaryActionWidth)
                 .disabled(
                     state.busy.contains("memory")
-                        || (!stopped && !Sampler.isPauseable(app.name))
+                        || (!stopped && (!state.isPro || !Sampler.isPauseable(app.name)))
                 )
                 .help(
                     stopped
                         ? "Resume \(row.name) and its whole process tree."
-                        : "Pause \(row.name) and all its child processes. CPU stops; memory stays."
+                        : (state.isPro
+                            ? "Pause \(row.name) and all its child processes. CPU stops; memory stays."
+                            : "Freeze is part of Pro. Unfreezing stays available.")
                 )
                 .accessibilityLabel("\(stopped ? "Unfreeze" : "Freeze") \(row.name)")
 
-                Button("Kill") {
+                Button {
                     pendingAction = .kill(app)
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("Kill")
+                        if !state.isPro {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 7))
+                        }
+                    }
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .frame(width: killActionWidth)
                 .disabled(
                     state.busy.contains("memory")
+                        || !state.isPro
                         || !Sampler.isPauseable(app.name)
                 )
-                .help("Ask \(row.name) to quit, then force-quit whatever is left after two seconds.")
+                .help(
+                    state.isPro
+                        ? "Ask \(row.name) to quit, then force-quit whatever is left after two seconds."
+                        : "Killing apps from the dashboard is part of Pro."
+                )
                 .accessibilityLabel("Kill \(row.name)")
             }
             .frame(width: actionsWidth)

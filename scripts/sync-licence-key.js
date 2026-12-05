@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Copies the Ed25519 public key from license.js into Sources/MCACore/Licence.swift.
+// Copies the Ed25519 public key from license.js into Sources/MCACore/Licence.swift
+// and worker/src/license.js.
 //
-// Only the public key is copied. The private key never leaves scripts/.env.
+// Only the public key is copied. The private key never leaves .env / Worker secrets.
 // Run this after rotating the signing key: `node scripts/sync-licence-key.js`.
 const fs = require('fs')
 const path = require('path')
@@ -31,3 +32,16 @@ if (!declaration.test(swift)) {
 }
 fs.writeFileSync(file, swift.replace(declaration, `private static let publicKeyDER = "${body}"`))
 console.log('Synced Ed25519 public key into Sources/MCACore/Licence.swift')
+
+const workerFile = path.join(root, 'worker/src/license.js')
+const worker = fs.readFileSync(workerFile, 'utf8')
+const workerDeclaration = /export const PUBLIC_KEY_DER =\s*'[^']*'/
+if (!workerDeclaration.test(worker)) {
+  console.error('PUBLIC_KEY_DER declaration not found in worker/src/license.js')
+  process.exit(1)
+}
+fs.writeFileSync(
+  workerFile,
+  worker.replace(workerDeclaration, `export const PUBLIC_KEY_DER =\n  '${body}'`)
+)
+console.log('Synced Ed25519 public key into worker/src/license.js')

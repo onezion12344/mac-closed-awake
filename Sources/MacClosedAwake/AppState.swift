@@ -469,6 +469,13 @@ final class AppState: ObservableObject {
     }
 
     func freeze(_ app: SampledApp) async {
+        guard isPro else {
+            banner = Banner(
+                text: "Freezing apps is part of Pro. Free keeps lid-close keep-awake, timers, Forever and five manual Eco/Full rules.",
+                tone: .info
+            )
+            return
+        }
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
@@ -518,6 +525,13 @@ final class AppState: ObservableObject {
     /// flush and quit on its own, then SIGKILL only what survives the grace
     /// period. Frozen processes are continued first.
     func kill(_ app: SampledApp) async {
+        guard isPro else {
+            banner = Banner(
+                text: "Killing apps from the dashboard is part of Pro. Use macOS Force Quit or unlock Pro.",
+                tone: .info
+            )
+            return
+        }
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
@@ -782,6 +796,13 @@ final class AppState: ObservableObject {
     }
 
     func startFocusSession(minutes: Int?) {
+        guard isPro else {
+            banner = Banner(
+                text: "Focus Shield is part of Pro. Free keeps lid-close keep-awake, timers, Forever and five manual Eco/Full rules.",
+                tone: .info
+            )
+            return
+        }
         focus.startSession(minutes: minutes)
     }
 
@@ -803,6 +824,15 @@ final class AppState: ObservableObject {
         name: String,
         path: String
     ) {
+        // Turning rules off must keep working after a trial ends, otherwise a
+        // lapsed user is stuck with an app they cannot unblock.
+        guard mode == .off || isPro else {
+            banner = Banner(
+                text: "Focus Shield is part of Pro. Free keeps lid-close keep-awake, timers, Forever and five manual Eco/Full rules.",
+                tone: .info
+            )
+            return
+        }
         Task { await focus.setMode(bundleId: bundleId, name: name, path: path, mode: mode) }
     }
 
@@ -904,6 +934,13 @@ final class AppState: ObservableObject {
     }
 
     func deleteCache(id: String) async {
+        guard isPro else {
+            banner = Banner(
+                text: "Disk cleanup is part of Pro. Scanning stays free; deleting rebuildable caches needs Pro.",
+                tone: .info
+            )
+            return
+        }
         guard !scanningDisk else { return }
         scanningDisk = true
         do {
@@ -923,6 +960,13 @@ final class AppState: ObservableObject {
     }
 
     func purgeCaches() async {
+        guard isPro else {
+            banner = Banner(
+                text: "Purging the disk cache is part of Pro. Scanning stays free.",
+                tone: .info
+            )
+            return
+        }
         switch await DiskCleanup.purgeCaches() {
         case .success:
             banner = Banner(
@@ -977,7 +1021,15 @@ final class AppState: ObservableObject {
         }
         session.applyLicence(code: trimmed, verification: result)
         refreshConfig()
-        banner = Banner(text: "Pro activated for \(result.email ?? "this Mac").", tone: .info)
+        let plan = result.plan?.lowercased() == "lifetime" ? "Lifetime" : "Pro"
+        if result.updatesExpired {
+            banner = Banner(
+                text: "\(plan) activated for \(result.email ?? "this Mac"). The updates window has ended; the app keeps working.",
+                tone: .info
+            )
+        } else {
+            banner = Banner(text: "\(plan) activated for \(result.email ?? "this Mac").", tone: .info)
+        }
     }
 
     func deactivateLicence() {
@@ -987,7 +1039,7 @@ final class AppState: ObservableObject {
 
     func openUpgrade() {
         let url = URL(
-            string: "https://buy.stripe.com/test_eVqaER2GQdWaars23a4ko0s"
+            string: "https://onezion12344.github.io/mac-closed-awake/#pricing"
         )!
         NSWorkspace.shared.open(url)
     }
@@ -1176,6 +1228,29 @@ final class AppState: ObservableObject {
     // MARK: - Return value helpers
 
     var isPro: Bool { config.isPro || isTrialActive }
+
+    var proPlanLabel: String {
+        switch config.proPlan.lowercased() {
+        case "lifetime": return "Lifetime"
+        case "pro": return "Pro"
+        default: return "Pro"
+        }
+    }
+
+    /// The paid updates window, not the license, can expire. Feature access is
+    /// never revoked by this flag.
+    var licenceUpdatesExpired: Bool {
+        guard config.proPlan.lowercased() != "lifetime",
+              let until = config.proUpdatesUntil, until > 0 else { return false }
+        let graceMillis: Int64 = 7 * 24 * 60 * 60 * 1000
+        let nowMillis = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        return nowMillis > until + graceMillis
+    }
+
+    var licenceUpdatesUntilDate: Date? {
+        guard let until = config.proUpdatesUntil, until > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(until) / 1000)
+    }
 
     var isTrialActive: Bool {
         !config.isPro && Trial.isActive(millis: config.trialStartedAt)

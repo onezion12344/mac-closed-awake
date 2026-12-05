@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import MCACore
@@ -30,6 +31,8 @@ struct AppConfigTests {
         #expect(config.licenseKey == "")
         #expect(config.nuclearSudoInstalled == false)
         #expect(config.proEmail == "")
+        #expect(config.proPlan == "")
+        #expect(config.proUpdatesUntil == nil)
         #expect(config.remaining == 0)
         #expect(config.restoreWindow == true)
         #expect(config.sleepGrace == true)
@@ -63,6 +66,8 @@ struct AppConfigTests {
             config.licenseKey = validActivationCode
             config.nuclearSudoInstalled = true
             config.proEmail = "native-vector@example.com"
+            config.proPlan = "lifetime"
+            config.proUpdatesUntil = 1_900_000_000_000
             config.remaining = -1
             config.restoreWindow = false
             config.sleepGrace = false
@@ -156,4 +161,113 @@ struct LicenceTests {
         #expect(Licence.verify("\(envelope).AA").valid == false)
         #expect(Licence.verify("\(envelope).AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").valid == false)
     }
+
+    @Test("reads plan and updates window from a Paddle-era payload")
+    func readsPlanAndUpdatesWindow() {
+        let key = Curve25519.Signing.PrivateKey()
+        let issuedAt: Int64 = 1_800_000_000_000
+        let updatesUntil = issuedAt + 365 * 24 * 60 * 60 * 1000
+        let token = licenceToken(key, payload: [
+            "email": "buyer@example.com",
+            "plan": "pro",
+            "tier": "pro",
+            "issued_at": issuedAt,
+            "updates_until": updatesUntil,
+            "ts": issuedAt,
+        ])
+
+        let result = Licence.verify(
+            token,
+            now: Date(timeIntervalSince1970: Double(issuedAt) / 1000),
+            publicKey: key.publicKey
+        )
+
+        #expect(result.valid == true)
+        #expect(result.email == "buyer@example.com")
+        #expect(result.plan == "pro")
+        #expect(result.issuedAt == issuedAt)
+        #expect(result.updatesUntil == updatesUntil)
+        #expect(result.updatesExpired == false)
+    }
+
+    @Test("expired updates keep the license valid after the grace window")
+    func expiredUpdatesStayValid() {
+        let key = Curve25519.Signing.PrivateKey()
+        let issuedAt: Int64 = 1_700_000_000_000
+        let updatesUntil = issuedAt + 365 * 24 * 60 * 60 * 1000
+        let token = licenceToken(key, payload: [
+            "email": "pro@example.com",
+            "plan": "pro",
+            "issued_at": issuedAt,
+            "updates_until": updatesUntil,
+        ])
+
+        let withinGrace = Licence.verify(
+            token,
+            now: Date(timeIntervalSince1970: Double(updatesUntil + 2 * 24 * 60 * 60 * 1000) / 1000),
+            publicKey: key.publicKey
+        )
+        #expect(withinGrace.valid == true)
+        #expect(withinGrace.updatesExpired == false)
+
+        let afterGrace = Licence.verify(
+            token,
+            now: Date(timeIntervalSince1970: Double(updatesUntil + 8 * 24 * 60 * 60 * 1000) / 1000),
+            publicKey: key.publicKey
+        )
+        #expect(afterGrace.valid == true)
+        #expect(afterGrace.updatesExpired == true)
+    }
+
+    @Test("lifetime tokens never expire the updates window")
+    func lifetimeNeverExpiresUpdates() {
+        let key = Curve25519.Signing.PrivateKey()
+        let token = licenceToken(key, payload: [
+            "email": "lifetime@example.com",
+            "plan": "lifetime",
+            "issued_at": 1_700_000_000_000,
+        ])
+
+        let result = Licence.verify(
+            token,
+            now: Date(timeIntervalSince1970: 2_000_000_000),
+            publicKey: key.publicKey
+        )
+        #expect(result.valid == true)
+        #expect(result.plan == "lifetime")
+        #expect(result.updatesUntil == nil)
+        #expect(result.updatesExpired == false)
+    }
+
+    @Test("a tampered Paddle-era payload fails signature verification")
+    func rejectsTamperedPaddlePayload() {
+        let key = Curve25519.Signing.PrivateKey()
+        let token = licenceToken(key, payload: [
+            "email": "buyer@example.com",
+            "plan": "pro",
+            "issued_at": 1_700_000_000_000,
+        ])
+
+        var characters = Array(token)
+        characters[4] = characters[4] == "A" ? "B" : "A"
+        let tampered = String(characters)
+        #expect(Licence.verify(tampered, publicKey: key.publicKey).valid == false)
+    }
+}
+
+private func licenceToken(
+    _ privateKey: Curve25519.Signing.PrivateKey,
+    payload: [String: Any]
+) -> String {
+    let data = try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    let payloadText = base64URL(data)
+    let signature = try! privateKey.signature(for: Data(payloadText.utf8))
+    return "MCA-\(payloadText).\(base64URL(signature))"
+}
+
+private func base64URL(_ data: Data) -> String {
+    data.base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
 }

@@ -16,6 +16,12 @@ struct DiskTab: View {
             VStack(alignment: .leading, spacing: 14) {
                 usage
                 warning
+                if !state.isPro {
+                    ProGateCard(
+                        feature: "Disk cleanup",
+                        detail: "Scanning stays free. Deleting rebuildable caches and purging the disk buffer need Pro; chat history, models and app profiles are never touched either way."
+                    )
+                }
                 HStack {
                     SectionTitle(text: "Cleanup candidates")
                     Spacer()
@@ -136,6 +142,7 @@ struct DiskTab: View {
                                     Task { await state.deleteCache(id: item.id) }
                                 }
                                 .buttonStyle(SecondaryButtonStyle())
+                                .disabled(!state.isPro)
                                 Button {
                                     confirming = nil
                                 } label: {
@@ -148,7 +155,8 @@ struct DiskTab: View {
                                 confirming = item.id
                             }
                             .buttonStyle(SecondaryButtonStyle())
-                            .disabled(state.scanningDisk)
+                            .disabled(state.scanningDisk || !state.isPro)
+                            .help(state.isPro ? "Delete this rebuildable cache." : "Disk cleanup is part of Pro.")
                         }
                     } else {
                         Text("open only")
@@ -184,6 +192,8 @@ struct DiskTab: View {
                 Spacer()
                 Button("Purge…") { confirmPurge = true }
                     .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!state.isPro)
+                    .help(state.isPro ? "Purge the disk buffer cache." : "Purging is part of Pro.")
             }
         }
     }

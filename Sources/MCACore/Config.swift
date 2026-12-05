@@ -105,6 +105,11 @@ public struct AppConfig: Codable, Equatable {
     public var licenseKey: String = ""
     public var nuclearSudoInstalled: Bool = false
     public var proEmail: String = ""
+    /// Plan on the stored license: `pro` or `lifetime`. Empty on old configs.
+    public var proPlan: String = ""
+    /// Millisecond epoch when the paid updates window ends. Nil means lifetime
+    /// or a legacy 1.x key that predates the window.
+    public var proUpdatesUntil: Int64?
     /// Millisecond epoch when the 3-month Pro trial started. Nil on older configs.
     public var trialStartedAt: Int64?
     public var remaining: Int = 0
@@ -129,6 +134,7 @@ public struct AppConfig: Codable, Equatable {
              forceSleep, frostOverlay, frostEffect,
              frostVisibility, frostAnimation, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
+             proPlan, proUpdatesUntil,
              remaining, restoreWindow, pinWindow, sleepGrace, thermalGuard, totalDuration,
              windowBounds, helperInstalled
     }
@@ -156,6 +162,8 @@ public struct AppConfig: Codable, Equatable {
         licenseKey = try known.decodeIfPresent(String.self, forKey: .licenseKey) ?? ""
         nuclearSudoInstalled = try known.decodeIfPresent(Bool.self, forKey: .nuclearSudoInstalled) ?? false
         proEmail = try known.decodeIfPresent(String.self, forKey: .proEmail) ?? ""
+        proPlan = try known.decodeIfPresent(String.self, forKey: .proPlan) ?? ""
+        proUpdatesUntil = try known.decodeIfPresent(Int64.self, forKey: .proUpdatesUntil)
         trialStartedAt = try known.decodeIfPresent(Int64.self, forKey: .trialStartedAt)
         remaining = try known.decodeIfPresent(Int.self, forKey: .remaining) ?? 0
         restoreWindow = try known.decodeIfPresent(Bool.self, forKey: .restoreWindow) ?? true
@@ -194,6 +202,8 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(licenseKey, forKey: AnyCodingKey("licenseKey"))
         try c.encode(nuclearSudoInstalled, forKey: AnyCodingKey("nuclearSudoInstalled"))
         try c.encode(proEmail, forKey: AnyCodingKey("proEmail"))
+        try c.encode(proPlan, forKey: AnyCodingKey("proPlan"))
+        try c.encodeIfPresent(proUpdatesUntil, forKey: AnyCodingKey("proUpdatesUntil"))
         try c.encodeIfPresent(trialStartedAt, forKey: AnyCodingKey("trialStartedAt"))
         try c.encode(remaining, forKey: AnyCodingKey("remaining"))
         try c.encode(restoreWindow, forKey: AnyCodingKey("restoreWindow"))

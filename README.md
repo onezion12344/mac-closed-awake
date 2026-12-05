@@ -35,12 +35,22 @@ Not anymore.
 - 📌 **Centred Timer + pin** — the timer and session controls stay at the centre of the page when the window is resized, and the pin button keeps the dashboard above other apps so the core timer stays in front
 - ☢️ **NUCLEAR (Shut Down / Restart)** — macOS doesn't auto-kill hung apps on reboot like Windows does. Nuclear gracefully quits every app, force-quits stragglers, then shuts down or reboots. 🎉 **Easter egg hidden next to it** — enable the "Countdown show" toggle and confirm: fullscreen 5→0 alarm + ticks before the machine goes dark.
 - 🔄 **Auto-restore** — sleep re-enabled automatically when timer ends
-- ❄️ **Memory & frozen apps** — every app's real memory footprint (the number Activity Monitor shows), sorted. **Freeze** sends `SIGSTOP` to the app and its whole child tree — terminal sessions, shells and agent processes included — so CPU drops to 0 instantly, and a static ice layer is clipped to the part of the app that is actually visible — it follows the app into full-screen, stays on it in the background without ever frosting the app in front, and shows a **Frozen in MacClosedAwake** hint with an **Unfreeze** pill (click to melt it). Choose the look and behaviour in **Workload → Settings**: Frost, Edge or Glass; frontmost-only or always; and a Melt, Fade or None unfreeze animation. A frozen app cannot answer its own Dock icon, so **recovery lives on the MacClosedAwake Dock icon**: a count badge and a right-click menu listing every frozen app with **Unfreeze**, plus the same list in the menu bar popover. (Drawing directly on another app’s Dock icon would require Accessibility; the core app still asks for no such permission.) **Binary rows also name who started them** — `via zsh · Orca Agents`, or `via launchd` for a daemon. **Unfreeze** resumes the tree, and a record is kept until every process actually answers. **Kill** is the gentler force quit: SIGTERM first, SIGKILL only after two seconds. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.
-- ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto (Eco while not frontmost).
-- 🛡️ **Focus Shield** — pick the apps that derail you and choose **Block** (hidden whenever you open it — no session required) or **Vault** (bundle moved out of Launch Services, restorable later). Reopening one brings a math, wait, or typing challenge — not a password, and no Accessibility or Screen Recording permission. Vaulting is limited to user-installed apps; Apple/system apps are block-only, and bundles are never deleted.
-- 🧹 **Disk cleanup** — scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.
+- ❄️ **Memory & frozen apps (Pro)** — every app's real memory footprint (the number Activity Monitor shows), sorted. **Freeze** sends `SIGSTOP` to the app and its whole child tree — terminal sessions, shells and agent processes included — so CPU drops to 0 instantly, and a static ice layer is clipped to the part of the app that is actually visible — it follows the app into full-screen, stays on it in the background without ever frosting the app in front, and shows a **Frozen in MacClosedAwake** hint with an **Unfreeze** pill (click to melt it). Choose the look and behaviour in **Workload → Settings**: Frost, Edge or Glass; frontmost-only or always; and a Melt, Fade or None unfreeze animation. A frozen app cannot answer its own Dock icon, so **recovery lives on the MacClosedAwake Dock icon**: a count badge and a right-click menu listing every frozen app with **Unfreeze**, plus the same list in the menu bar popover. (Drawing directly on another app’s Dock icon would require Accessibility; the core app still asks for no such permission.) **Binary rows also name who started them** — `via zsh · Orca Agents`, or `via launchd` for a daemon. **Unfreeze** resumes the tree, and a record is kept until every process actually answers. **Kill** is the gentler force quit: SIGTERM first, SIGKILL only after two seconds. Honest about what freezing does *not* do — it doesn't hand its RAM back; macOS only compresses/swaps those pages later.
+- ⚙️ **Core control** — steer each app's scheduler toward the efficiency cores. Background builds stay on E-cores (cooler, less battery) while the app you're using keeps the OS default for the P-cores. Eco is a scheduler bias, not a hard pin, and Full means the OS default — macOS has no way to force P-cores. Free covers 5 apps with manual Full/Eco; Pro adds Auto plus Memory, Focus, Disk and unlimited rules.
+- 🛡️ **Focus Shield (Pro)** — pick the apps that derail you and choose **Block** (hidden whenever you open it — no session required) or **Vault** (bundle moved out of Launch Services, restorable later). Reopening one brings a math, wait, or typing challenge — not a password, and no Accessibility or Screen Recording permission. Vaulting is limited to user-installed apps; Apple/system apps are block-only, and bundles are never deleted.
+- 🧹 **Disk cleanup (Pro)** — scans rebuildable caches from known apps and dev tools, shows their real size, and deletes only what the owning tool can rebuild — never chat history or models.
 - 🪟 **Normal app + menu bar shortcut** — Dock icon and dashboard on launch; the tray icon opens a quick popover
 - 🔐 **No password prompts** — install helper once, done forever
+
+## Pricing
+
+| Plan | Price | Includes |
+| --- | --- | --- |
+| **Free** | `$0` | Lid-close keep-awake, timers, Forever, 5 manual Eco/Full rules, battery and thermal protection |
+| **Pro** | `$19.99` one-time (launch `$12.99`) | Everything in Free, Memory (freeze / kill / process trees), Focus Shield, Disk cleanup, Auto and agent-native rules, unlimited rules, 2 Macs, 12 months of updates |
+| **Lifetime** | `$49.99` one-time (launch `$34.99`) | Everything in Pro, lifetime updates, 3 Macs, priority support, credits |
+
+Checkout is Paddle (merchant of record). The app verifies the Ed25519 license offline. A license keeps working after its updates window; only new builds stop being included.
 
 ## Focus Shield
 
@@ -207,6 +217,107 @@ cd mac-closed-awake
 - macOS 14+
 - Apple Silicon or Intel (the prebuilt DMG is arm64 only)
 - Admin password (required once to install helper)
+
+## Monetization setup (owner)
+
+Sandbox-first. Nothing in this section is a secret you commit: price IDs and the
+Paddle client token are public; the signing key, webhook secret and API key live
+only in Cloudflare Worker secrets.
+
+The Worker source lives in [`worker/`](worker/) in this repo. No separate
+`mca-license` repo is required.
+
+### 1. Create the Paddle account and prices
+
+1. Create a Paddle account and open **Sandbox** first.
+2. **Catalog → Products**: create `MacClosedAwake Pro` and
+   `MacClosedAwake Lifetime` as **one-time** prices in USD.
+   - Pro: start at the launch price `$12.99` (regular `$19.99`)
+   - Lifetime: start at the launch price `$34.99` (regular `$49.99`)
+   - After launch, create the regular prices and swap the two IDs. The landing
+     page keeps the regular price crossed out as the anchor.
+3. Copy each price ID (starts with `pri_`).
+
+### 2. Fill the public landing config
+
+Edit [`landing/assets/pricing.js`](landing/assets/pricing.js) (added in the landing PR):
+
+| Value | Where it comes from |
+| --- | --- |
+| `PADDLE_CLIENT_TOKEN` | Paddle → Developer Tools → Authentication → client-side token (`test_…` in sandbox, `live_…` live) |
+| `PRICE_ID_PRO` | Pro price ID (`pri_…`) |
+| `PRICE_ID_LIFETIME` | Lifetime price ID (`pri_…`) |
+| `PADDLE_ENV` | Keep `sandbox` until a sandbox purchase works end to end |
+
+The buttons stay disabled while any `REPLACE_WITH` placeholder remains. The
+success and cancel pages are `landing/thanks.html` and `landing/cancel.html`.
+
+### 3. Configure the Worker
+
+Set the non-secret vars in [`worker/wrangler.jsonc`](worker/wrangler.jsonc):
+
+| Var | Value |
+| --- | --- |
+| `PADDLE_ENV` | `sandbox` or `production` |
+| `PRICE_ID_PRO` | same Pro price ID as the landing page |
+| `PRICE_ID_LIFETIME` | same Lifetime price ID |
+| `EMAIL_PROVIDER` | `resend`, `postmark` or `none` |
+| `EMAIL_FROM` | verified sender, e.g. `MacClosedAwake <licenses@yourdomain>` |
+
+Set the secrets with `wrangler secret put` (or `bash scripts/deploy-worker.sh`):
+
+| Secret | Value |
+| --- | --- |
+| `MCA_PRIVATE_KEY` | Ed25519 PKCS8 private key PEM (never commit it) |
+| `PADDLE_WEBHOOK_SECRET` | Paddle → Developer Tools → Notifications → notification secret |
+| `PADDLE_API_KEY` | Paddle → Developer Tools → Authentication → API key (used to read the buyer email) |
+| `ADMIN_TOKEN` | long random string for manual `/admin/mint` |
+| `RESEND_API_KEY` | only when `EMAIL_PROVIDER=resend` |
+| `POSTMARK_SERVER_TOKEN` | only when `EMAIL_PROVIDER=postmark` |
+
+Optional: bind a KV namespace as `LICENSE_KV` so Paddle webhook retries reuse
+the same license instead of minting a second one. Create it with
+`wrangler kv namespace create LICENSE_KV` and uncomment the binding in
+`wrangler.jsonc`.
+
+### 4. Point Paddle at the Worker
+
+Paddle → **Developer Tools → Notifications**: add a destination for
+`transaction.completed` with URL:
+
+```
+https://<worker-domain>/webhooks/paddle
+```
+
+Then deploy (`bash scripts/deploy-worker.sh`) and check:
+
+```bash
+curl https://<worker-domain>/health
+curl 'https://<worker-domain>/verify?key=MCA-...'
+```
+
+### 5. Sandbox test, then go live
+
+1. Buy Pro in Paddle sandbox with a test card.
+2. Confirm the Worker logs `transaction.completed`, mints a token and the email
+   provider accepts it.
+3. Paste the emailed `MCA-…` code into **Settings → Licence → Activate**.
+4. Switch to live only after that passes: create live prices and a live client
+   token, set `PADDLE_ENV=production`, replace the two price IDs in
+   `pricing.js` and `wrangler.jsonc`, set the live `PADDLE_API_KEY` and live
+   webhook secret, then redeploy both the landing page and the Worker.
+
+### Key rotation
+
+```bash
+node scripts/generate-activation.js --init   # new Ed25519 key pair
+# paste the public key into license.js, worker/src/license.js and Licence.swift
+node scripts/sync-licence-key.js             # syncs license.js -> Licence.swift
+# set the private key with: cd worker && npx wrangler secret put MCA_PRIVATE_KEY
+```
+
+Old keys keep verifying only while the old public key is embedded; rotate with
+a release that trusts both keys if you need a migration window.
 
 ## License
 

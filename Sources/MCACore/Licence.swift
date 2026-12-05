@@ -5,12 +5,31 @@ public struct LicenceVerification: Equatable {
     public let valid: Bool
     public let email: String?
     public let tier: String?
+    public let plan: String?
+    public let issuedAt: Int64?
+    public let updatesUntil: Int64?
+    /// True once the paid updates window has passed. The license itself stays
+    /// valid: the purchased build keeps working, you only stop getting new ones.
+    public let updatesExpired: Bool
     public let reason: String?
 
-    public init(valid: Bool, email: String? = nil, tier: String? = nil, reason: String? = nil) {
+    public init(
+        valid: Bool,
+        email: String? = nil,
+        tier: String? = nil,
+        plan: String? = nil,
+        issuedAt: Int64? = nil,
+        updatesUntil: Int64? = nil,
+        updatesExpired: Bool = false,
+        reason: String? = nil
+    ) {
         self.valid = valid
         self.email = email
         self.tier = tier
+        self.plan = plan
+        self.issuedAt = issuedAt
+        self.updatesUntil = updatesUntil
+        self.updatesExpired = updatesExpired
         self.reason = reason
     }
 }
@@ -22,7 +41,14 @@ public struct LicenceVerification: Equatable {
 /// in the code, not the decoded JSON — this is the detail that makes an
 /// otherwise-correct verifier reject every genuine key.
 public enum Licence {
-    public static func verify(_ code: String?) -> LicenceVerification {
+    /// `publicKey` is injectable for tests; production always uses the embedded
+    /// key. `now` is injectable so the updates window can be tested without
+    /// waiting twelve months.
+    public static func verify(
+        _ code: String?,
+        now: Date = Date(),
+        publicKey: Curve25519.Signing.PublicKey? = nil
+    ) -> LicenceVerification {
         guard let code else { return invalid("Missing activation code") }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("MCA-") else { return invalid("Invalid activation code format") }
@@ -40,25 +66,54 @@ public enum Licence {
         guard let signature = decodeBase64URL(signatureText), signature.count == 64 else {
             return invalid("Invalid signature")
         }
-        guard let publicKey = signingKey() else {
+        guard let key = publicKey ?? signingKey() else {
             return invalid("Verification key unavailable")
         }
         let signedBytes = Data(payloadText.utf8)
-        guard publicKey.isValidSignature(signature, for: signedBytes) else {
+        guard key.isValidSignature(signature, for: signedBytes) else {
             return invalid("Invalid signature")
         }
 
         guard let payloadData = decodeBase64URL(payloadText),
               let object = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
               let email = object["email"] as? String, !email.isEmpty,
-              let tier = object["tier"] as? String, !tier.isEmpty else {
-            return invalid("Missing email or tier in payload")
+              let plan = (object["plan"] as? String) ?? (object["tier"] as? String),
+              !plan.isEmpty else {
+            return invalid("Missing email or plan in payload")
         }
-        return LicenceVerification(valid: true, email: email, tier: tier)
+
+        let tier = (object["tier"] as? String) ?? plan
+        let issuedAt = int64(object["issued_at"]) ?? int64(object["ts"])
+        let updatesUntil = int64(object["updates_until"])
+
+        var updatesExpired = false
+        if plan.lowercased() != "lifetime", let updatesUntil, updatesUntil > 0 {
+            // Seven days of clock-skew grace; the license still works after
+            // this, only new builds stop being included.
+            let graceMillis: Int64 = 7 * 24 * 60 * 60 * 1000
+            let nowMillis = Int64((now.timeIntervalSince1970 * 1000).rounded())
+            updatesExpired = nowMillis > updatesUntil + graceMillis
+        }
+
+        return LicenceVerification(
+            valid: true,
+            email: email,
+            tier: tier,
+            plan: plan,
+            issuedAt: issuedAt,
+            updatesUntil: updatesUntil,
+            updatesExpired: updatesExpired
+        )
     }
 
     private static func invalid(_ reason: String) -> LicenceVerification {
         LicenceVerification(valid: false, reason: reason)
+    }
+
+    private static func int64(_ value: Any?) -> Int64? {
+        if let number = value as? NSNumber { return number.int64Value }
+        if let text = value as? String { return Int64(text) }
+        return nil
     }
 
     private static func decodeBase64URL(_ value: String) -> Data? {

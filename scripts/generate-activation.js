@@ -81,9 +81,9 @@ if (hasFlag('--init')) {
   const pubPem = publicKey.export({ type: 'spki', format: 'pem' })
   const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' })
 
-  console.log('\n── Ed25519 Public Key (paste into license.js) ──')
+  console.log('\n── Ed25519 Public Key (paste into license.js, worker/src/license.js and Licence.swift) ──')
   console.log(pubPem)
-  console.log('── Ed25519 Private Key (store in ED25519_PRIVATE_KEY env var) ──')
+  console.log('── Ed25519 Private Key (ED25519_PRIVATE_KEY locally, MCA_PRIVATE_KEY in the Worker) ──')
   console.log(privPem)
   console.log('Store the private key securely. Never commit it to the repo.\n')
   process.exit(0)
@@ -91,32 +91,44 @@ if (hasFlag('--init')) {
 
 // ── Code generation mode ─────────────────────────────────────────────────────
 const email = getArg('--email')
-const tier = getArg('--tier')
+const plan = getArg('--plan') || getArg('--tier')
 
-if (!email || !tier) {
-  console.error('Usage: generate-activation.js --email <email> --tier <lifetime|monthly|updates>')
+if (!email || !plan) {
+  console.error('Usage: generate-activation.js --email <email> --plan <pro|lifetime>')
   console.error('       generate-activation.js --init   (generate new keypair)')
   process.exit(1)
 }
 
-const VALID_TIERS = ['lifetime', 'monthly', 'updates']
-if (!VALID_TIERS.includes(tier)) {
-  console.error(`Invalid tier "${tier}". Must be one of: ${VALID_TIERS.join(', ')}`)
+const VALID_PLANS = ['pro', 'lifetime']
+if (!VALID_PLANS.includes(plan)) {
+  console.error(`Invalid plan "${plan}". Must be one of: ${VALID_PLANS.join(', ')}`)
   process.exit(1)
 }
 
 loadDotenv()
 
-const privKeyPem = process.env.ED25519_PRIVATE_KEY
+const privKeyPem = process.env.ED25519_PRIVATE_KEY || process.env.MCA_PRIVATE_KEY
 if (!privKeyPem) {
-  console.error('ED25519_PRIVATE_KEY environment variable is not set.')
+  console.error('ED25519_PRIVATE_KEY (or MCA_PRIVATE_KEY) environment variable is not set.')
   console.error('Run with --init first, then export the private key.')
   process.exit(1)
 }
 
 const privateKey = crypto.createPrivateKey(privKeyPem)
 
-const payload = JSON.stringify({ email, tier, ts: Date.now() })
+const now = Date.now()
+const updatesUntil = plan === 'pro' ? now + 365 * 24 * 60 * 60 * 1000 : null
+const payload = JSON.stringify({
+  v: 1,
+  product: 'mac-closed-awake',
+  plan,
+  tier: plan,
+  email,
+  issued_at: now,
+  updates_until: updatesUntil,
+  ts: now,
+  seq: 0,
+})
 const payloadB64 = Buffer.from(payload, 'utf8').toString('base64url')
 
 const signature = crypto.sign(null, Buffer.from(payloadB64, 'utf8'), privateKey)

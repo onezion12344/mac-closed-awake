@@ -183,32 +183,37 @@ restored priority 31.
 
 ---
 
-## Stripe and licensing
+## Paddle and licensing
 
-- Activation codes are offline Ed25519 signatures; `scripts/generate-activation.js`
-  signs, the app verifies. The private key is in the repo-root `.env`
-  (`ED25519_PRIVATE_KEY`) — never commit it.
-- The landing page has three CTAs tagged
-  `data-stripe-plan="monthly|lifetime|updates"`.
-- `scripts/set-stripe-links.py MONTHLY LIFETIME UPDATES` swaps all three live
-  URLs atomically and refuses `/test_` links.
-- Live links are wired as of **2026-12-04**:
-  - monthly `https://buy.stripe.com/8x26oB4OY7xM2Z04bi4ko04`
-  - lifetime `https://buy.stripe.com/00w28la9i7xM6bcfU04ko01`
-  - updates `https://buy.stripe.com/bJe3cp5T29FU2Z06jq4ko03`
-- Worker `https://mca-license.onezion12344.workers.dev` reports `health ok`;
-  `STRIPE_SECRET_KEY` is set and verified (a fake session returns Stripe 404,
-  not 401); the Payment Links redirect to
-  `.../success?session_id={CHECKOUT_SESSION_ID}`.
-- No real-card charge was run in this pass. Buy the lowest-value SKU, confirm
-  the key, refund, and check the success page before announcing.
-
-The web pricing note says “Instant license key”. If the Worker is not deployed,
-the owner mints keys manually:
+- Activation codes are offline Ed25519 signatures; the Worker signs, the app
+  verifies with the public key embedded in `Sources/MCACore/Licence.swift`. The
+  private key lives only in the Worker secret `MCA_PRIVATE_KEY` — never commit it.
+- The landing page has two checkout buttons tagged `data-plan="pro|lifetime"`.
+  `landing/assets/pricing.js` holds the sandbox placeholders
+  (`PADDLE_ENV`, `PADDLE_CLIENT_TOKEN`, `PRICE_ID_PRO`, `PRICE_ID_LIFETIME`).
+  The buttons stay disabled until those are filled.
+- Worker source is `worker/`. Routes: `GET /health`, `GET|POST /verify`,
+  `POST /webhooks/paddle`, `POST /admin/mint`, `GET /success`.
+- Paddle sends `transaction.completed`; the Worker verifies
+  `Paddle-Signature`, maps the price ID to `pro` or `lifetime`, mints
+  `MCA-<payload>.<sig>` with `email`, `plan`, `issued_at`, `updates_until`
+  (12 months for Pro, null for Lifetime), then emails it.
+- Email is pluggable: `EMAIL_PROVIDER=resend|postmark|none`. `none` mints but
+  does not send; use it only for local tests.
+- Manual mint (if a webhook is missed):
 
 ```bash
-node scripts/generate-activation.js --email buyer@example.com --tier lifetime
+curl -X POST https://<worker-domain>/admin/mint \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"buyer@example.com","plan":"lifetime"}'
 ```
+
+- No sandbox purchase has been run yet: the Paddle account does not exist. The
+  first real test is a sandbox card → email → paste code → Activate.
+
+The full owner setup (account → products → secrets → sandbox → live) is in
+[`README.md`](../README.md#monetization-setup-owner).
 
 ---
 
@@ -234,8 +239,9 @@ in `docs/PITFALLS.md`.
 
 - [ ] `./scripts/test.sh` and `./scripts/build-app.sh` pass.
 - [ ] `Resources/Info.plist` version bumped (patch for a fix, minor for a feature).
-- [ ] `landing/index.html` pricing links point at **live** Stripe links; run
-      `scripts/set-stripe-links.py` and verify no `test_` remains.
+- [ ] `landing/assets/pricing.js` has real Paddle price IDs and the intended
+      `PADDLE_ENV`; no `REPLACE_WITH` placeholders remain.
+- [ ] Worker secrets and `wrangler.jsonc` price IDs match the landing page.
 - [ ] The live film SHA matches the local 48-second render.
 - [ ] Push `native-2.0` and fast-forward `master`; watch the Pages workflow.
 - [ ] Verify `https://onezion12344.github.io/mac-closed-awake/` and the video
