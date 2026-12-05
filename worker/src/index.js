@@ -136,15 +136,19 @@ async function handlePaddleWebhook(request, env) {
   try {
     const record = await getOrMint(env, `license:${id}`, { email, plan });
     if (!record.emailed) {
-      await sendLicenseEmail(env, {
+      const delivery = await sendLicenseEmail(env, {
         to: email,
         licenseKey: record.licenseKey,
         plan,
         updatesUntil: record.payload.updates_until,
         transactionId: id,
       });
-      record.emailed = true;
-      await putRecord(env, `license:${id}`, record);
+      // With EMAIL_PROVIDER=none the run is deliberately skipped; leave the
+      // record un-emailed so a manual retry can still send it later.
+      if (!delivery.skipped) {
+        record.emailed = true;
+        await putRecord(env, `license:${id}`, record);
+      }
     }
     return json({ ok: true, plan, email: maskEmail(email) });
   } catch (error) {
