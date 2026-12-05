@@ -6,6 +6,7 @@ import MCACore
 /// What the Focus tab can set for one app.
 enum FocusAppMode: String, CaseIterable, Sendable {
     case off = "Off"
+    case hide = "Hide"
     case block = "Block"
     case vault = "Vault"
 }
@@ -16,6 +17,7 @@ struct FocusSnapshot: Equatable {
     var isActive = false
     var sessionEnd: Date?
     var blockedBundleIds: Set<String> = []
+    var hiddenBundleIds: Set<String> = []
     var vaultedBundleIds: Set<String> = []
     var challenge: FocusChallenge = .math
     var graceSeconds = 300
@@ -150,6 +152,7 @@ final class FocusController: ObservableObject {
         next.isActive = shield.isActive()
         next.sessionEnd = shield.config.sessionEnd
         next.blockedBundleIds = shield.config.blockedBundleIds
+        next.hiddenBundleIds = shield.config.hiddenBundleIds
         next.vaultedBundleIds = shield.config.vaultedBundleIds
         next.challenge = shield.config.challenge
         next.graceSeconds = shield.config.graceSeconds
@@ -221,13 +224,26 @@ final class FocusController: ObservableObject {
         switch mode {
         case .off:
             shield.config.blockedBundleIds.remove(bundleId)
+            shield.config.hiddenBundleIds.remove(bundleId)
             shield.config.vaultedBundleIds.remove(bundleId)
             lastError = nil
             persistShield()
             refreshSnapshot()
+        case .hide:
+            let wasHidden = shield.config.hiddenBundleIds.contains(bundleId)
+            shield.config.hiddenBundleIds.insert(bundleId)
+            shield.config.blockedBundleIds.remove(bundleId)
+            shield.config.vaultedBundleIds.remove(bundleId)
+            lastError = nil
+            persistShield()
+            refreshSnapshot()
+            if !wasHidden {
+                applyHideNow(bundleId: bundleId)
+            }
         case .block:
             let wasBlocked = shield.config.blockedBundleIds.contains(bundleId)
             shield.config.blockedBundleIds.insert(bundleId)
+            shield.config.hiddenBundleIds.remove(bundleId)
             shield.config.vaultedBundleIds.remove(bundleId)
             lastError = nil
             persistShield()
@@ -303,6 +319,7 @@ final class FocusController: ObservableObject {
             await Self.runLsregister(["-u", entry.originalPath])
             shield.config.vaultedBundleIds.insert(bundleId)
             shield.config.blockedBundleIds.remove(bundleId)
+            shield.config.hiddenBundleIds.remove(bundleId)
             persistShield()
             onVaultChanged?()
         } catch {
@@ -383,13 +400,37 @@ final class FocusController: ObservableObject {
         }
     }
 
+    /// A hidden app has no challenge: it is simply sent away every time it
+    /// opens. Switching the rule to Off is the way back.
+    private func applyHideNow(bundleId: String) {
+        let running = NSRunningApplication
+            .runningApplications(withBundleIdentifier: bundleId)
+            .filter { !$0.isTerminated }
+        for app in running {
+            _ = app.hide()
+        }
+        if challenge.presentedKey == "grant:\(bundleId)" {
+            challenge.dismiss()
+        }
+    }
+
     private func handleActivation(_ app: NSRunningApplication) {
         guard let bundleId = app.bundleIdentifier else { return }
         // The challenge panel activates this app; never challenge ourselves.
         guard bundleId != Bundle.main.bundleIdentifier else { return }
-        // Block rules are not session-gated: the user set this app to Block,
-        // so opening it asks for the challenge even without a focus timer.
-        guard shield.decision(bundleId: bundleId) == .blocked else { return }
+
+        switch shield.decision(bundleId: bundleId) {
+        case .allowed:
+            return
+        case .hidden:
+            _ = app.hide()
+            if challenge.presentedKey == "grant:\(bundleId)" {
+                challenge.dismiss()
+            }
+            return
+        case .blocked:
+            break
+        }
 
         // Hide before the pending-challenge guard. Clicking the blocked app's
         // Dock icon or reopening it from Spotlight unhides and activates it;

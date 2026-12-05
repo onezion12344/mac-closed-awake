@@ -186,7 +186,7 @@ struct DashboardView: View {
         switch tab {
         case .timer: return state.statusSubtitle
         case .workload: return "Measured with libproc — memory, CPU and core scheduling in one place"
-        case .focus: return "Blocked apps hide behind a challenge; vaulted apps leave Applications"
+        case .focus: return "Hide sends an app away; Block adds a challenge; Vault moves the bundle"
         case .disk: return "Read-only scan — only rebuildable caches can be deleted"
         case .blockers: return "Assertions belong to the process that took them"
         case .settings: return "Licence, helper, startup and Nuclear"

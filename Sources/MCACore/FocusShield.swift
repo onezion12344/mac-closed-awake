@@ -10,6 +10,8 @@ public enum FocusChallenge: String, Codable, CaseIterable, Sendable {
 /// The verdict for one bundle id at one moment.
 public enum FocusDecision: Equatable, Sendable {
     case allowed
+    /// Hidden without a challenge: the app is sent away whenever it opens.
+    case hidden
     case blocked
 }
 
@@ -18,6 +20,9 @@ public enum FocusDecision: Equatable, Sendable {
 /// session so a relaunch can resume it.
 public struct FocusConfig: Codable, Equatable, Sendable {
     public var blockedBundleIds: Set<String>
+    /// Apps that are hidden on every activation with no challenge. This is the
+    /// light "just get it out of the way" mode; Vault is the strong one.
+    public var hiddenBundleIds: Set<String>
     public var vaultedBundleIds: Set<String>
     public var challenge: FocusChallenge
     /// How long a granted grace window lasts, in seconds.
@@ -32,6 +37,7 @@ public struct FocusConfig: Codable, Equatable, Sendable {
 
     public init(
         blockedBundleIds: Set<String> = [],
+        hiddenBundleIds: Set<String> = [],
         vaultedBundleIds: Set<String> = [],
         challenge: FocusChallenge = .math,
         graceSeconds: Int = 300,
@@ -40,12 +46,51 @@ public struct FocusConfig: Codable, Equatable, Sendable {
         sessionEnd: Date? = nil
     ) {
         self.blockedBundleIds = blockedBundleIds
+        self.hiddenBundleIds = hiddenBundleIds
         self.vaultedBundleIds = vaultedBundleIds
         self.challenge = challenge
         self.graceSeconds = graceSeconds
         self.waitSeconds = waitSeconds
         self.mathProblems = mathProblems
         self.sessionEnd = sessionEnd
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case blockedBundleIds
+        case hiddenBundleIds
+        case vaultedBundleIds
+        case challenge
+        case graceSeconds
+        case waitSeconds
+        case mathProblems
+        case sessionEnd
+    }
+
+    /// A hand-written decoder so a focus-shield.json written by 2.12 or
+    /// earlier (no `hiddenBundleIds`) still loads instead of resetting the
+    /// user's block and vault lists.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        blockedBundleIds = try c.decodeIfPresent(Set<String>.self, forKey: .blockedBundleIds) ?? []
+        hiddenBundleIds = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenBundleIds) ?? []
+        vaultedBundleIds = try c.decodeIfPresent(Set<String>.self, forKey: .vaultedBundleIds) ?? []
+        challenge = try c.decodeIfPresent(FocusChallenge.self, forKey: .challenge) ?? .math
+        graceSeconds = try c.decodeIfPresent(Int.self, forKey: .graceSeconds) ?? 300
+        waitSeconds = try c.decodeIfPresent(Int.self, forKey: .waitSeconds) ?? 60
+        mathProblems = try c.decodeIfPresent(Int.self, forKey: .mathProblems) ?? 3
+        sessionEnd = try c.decodeIfPresent(Date.self, forKey: .sessionEnd)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(blockedBundleIds, forKey: .blockedBundleIds)
+        try c.encode(hiddenBundleIds, forKey: .hiddenBundleIds)
+        try c.encode(vaultedBundleIds, forKey: .vaultedBundleIds)
+        try c.encode(challenge, forKey: .challenge)
+        try c.encode(graceSeconds, forKey: .graceSeconds)
+        try c.encode(waitSeconds, forKey: .waitSeconds)
+        try c.encode(mathProblems, forKey: .mathProblems)
+        try c.encodeIfPresent(sessionEnd, forKey: .sessionEnd)
     }
 }
 
@@ -109,6 +154,7 @@ public final class FocusShield {
     /// with or without a focus session. The session is an optional timer; a
     /// live grace window is the one temporary exception.
     public func decision(bundleId: String, at now: Date = Date()) -> FocusDecision {
+        if config.hiddenBundleIds.contains(bundleId) { return .hidden }
         let protected = config.blockedBundleIds.contains(bundleId)
             || config.vaultedBundleIds.contains(bundleId)
         guard protected else { return .allowed }

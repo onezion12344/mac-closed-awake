@@ -87,6 +87,38 @@ struct FocusConfigTests {
     }
 }
 
+@Test("A hidden app is sent away with no challenge")
+func hiddenAppDecision() throws {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hidden-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("focus-shield.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let shield = FocusShield(configURL: url)
+    shield.config.hiddenBundleIds = ["com.example.hidden"]
+    #expect(shield.decision(bundleId: "com.example.hidden") == .hidden)
+    #expect(shield.decision(bundleId: "com.example.other") == .allowed)
+    shield.grantGrace(bundleId: "com.example.hidden")
+    // Hide is an access rule, not a challenge: grace never applies.
+    #expect(shield.decision(bundleId: "com.example.hidden") == .hidden)
+}
+
+@Test("A pre-2.13 focus config without hiddenBundleIds still loads")
+func legacyFocusConfig() throws {
+    let json = #"""
+    {
+      "blockedBundleIds": ["com.example.blocked"],
+      "challenge": "math",
+      "graceSeconds": 300,
+      "mathProblems": 3,
+      "vaultedBundleIds": [],
+      "waitSeconds": 60
+    }
+    """#
+    let config = try JSONDecoder().decode(FocusConfig.self, from: Data(json.utf8))
+    #expect(config.blockedBundleIds == ["com.example.blocked"])
+    #expect(config.hiddenBundleIds.isEmpty)
+}
+
 // MARK: - Session lifecycle and decisions
 
 @Suite("FocusShield sessions")

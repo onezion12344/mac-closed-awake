@@ -29,6 +29,10 @@ struct FocusTab: View {
                         .onTapGesture { state.clearFocusError() }
                 }
                 sessionCard
+                Text("Hide sends an app away with no challenge. Block adds the math / wait / typing challenge. Vault moves only the .app bundle — your documents, settings and app data stay where they are.")
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                 appList
                 if !state.focusState.vaultEntries.isEmpty {
                     vaultCard
@@ -58,7 +62,7 @@ struct FocusTab: View {
             }
             Button("Cancel", role: .cancel) { pendingVault = nil }
         } message: { row in
-            Text("MacClosedAwake quits \(row.name), moves the bundle into the vault and unregisters it from Launch Services. Restoring it requires the challenge.")
+            Text("MacClosedAwake quits \(row.name), moves only the app bundle into the vault and unregisters it from Launch Services. Your documents, settings and app data stay where they are. Restoring requires the challenge.")
         }
     }
 
@@ -75,7 +79,9 @@ struct FocusTab: View {
                 name: app.name,
                 path: app.path,
                 running: state.runningApps.contains { $0.bundleId == app.bundleId },
-                mode: focus.blockedBundleIds.contains(app.bundleId) ? .block : .off,
+                mode: focus.hiddenBundleIds.contains(app.bundleId)
+                    ? .hide
+                    : (focus.blockedBundleIds.contains(app.bundleId) ? .block : .off),
                 canVault: state.focusVaultEligibility[app.bundleId] == .eligible
             )
         }
@@ -87,21 +93,23 @@ struct FocusTab: View {
                 name: app.name,
                 path: app.bundlePath,
                 running: true,
-                mode: focus.blockedBundleIds.contains(app.bundleId) ? .block : .off,
+                mode: focus.hiddenBundleIds.contains(app.bundleId)
+                    ? .hide
+                    : (focus.blockedBundleIds.contains(app.bundleId) ? .block : .off),
                 canVault: state.focusCanVault(bundleId: app.bundleId, path: app.bundlePath)
             )
         }
 
         // A configured id whose bundle is gone still gets a row, so the user
         // can turn the rule off instead of being stuck with an invisible entry.
-        for bundleId in focus.blockedBundleIds
+        for bundleId in focus.blockedBundleIds.union(focus.hiddenBundleIds)
         where byId[bundleId] == nil && !focus.vaultedBundleIds.contains(bundleId) {
             byId[bundleId] = AppRow(
                 bundleId: bundleId,
                 name: bundleId,
                 path: "",
                 running: false,
-                mode: .block,
+                mode: focus.hiddenBundleIds.contains(bundleId) ? .hide : .block,
                 canVault: false
             )
         }
@@ -141,31 +149,40 @@ struct FocusTab: View {
         let active = snapshot.isActive && (snapshot.sessionEnd.map { now < $0 } ?? true)
 
         let blockedCount = snapshot.blockedBundleIds.count
+        let hiddenCount = snapshot.hiddenBundleIds.count
+        let managed = blockedCount + hiddenCount
         // Blocking no longer needs a session, so "Not running" next to a
-        // non-empty block list read as "the shield is off". Say what is on.
-        let armed = active || blockedCount > 0
+        // non-empty rule list read as "the shield is off". Say what is on.
+        let armed = active || managed > 0
+        let status: String = {
+            if active { return "Focus active" }
+            if blockedCount > 0, hiddenCount > 0 {
+                return "Blocking \(blockedCount) · hiding \(hiddenCount)"
+            }
+            if blockedCount > 0 {
+                return "Blocking \(blockedCount) \(blockedCount == 1 ? "app" : "apps")"
+            }
+            if hiddenCount > 0 {
+                return "Hiding \(hiddenCount) \(hiddenCount == 1 ? "app" : "apps")"
+            }
+            return "Not running"
+        }()
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 SectionTitle(text: "Session")
                 Spacer()
                 StatusDot(active: armed)
-                Text(
-                    active
-                        ? "Focus active"
-                        : (blockedCount == 0
-                            ? "Not running"
-                            : "Blocking \(blockedCount) \(blockedCount == 1 ? "app" : "apps")")
-                )
-                .font(Theme.label(11, weight: .semibold))
-                .foregroundStyle(armed ? Theme.teal : Theme.muted)
+                Text(status)
+                    .font(Theme.label(11, weight: .semibold))
+                    .foregroundStyle(armed ? Theme.teal : Theme.muted)
             }
 
             if active {
                 Text(remainingText(now: now, end: snapshot.sessionEnd))
                     .font(Theme.number(22))
                     .foregroundStyle(Theme.text)
-                Text("\(snapshot.blockedBundleIds.count) blocked · \(snapshot.vaultEntries.count) vaulted. Blocked apps are hidden whenever you open them; the session is only a timer.")
+                Text("\(blockedCount) blocked · \(hiddenCount) hidden · \(snapshot.vaultEntries.count) vaulted. Blocked apps ask for a challenge; hidden apps just disappear. The session is only a timer.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -178,12 +195,12 @@ struct FocusTab: View {
                         .font(Theme.label(10, weight: .medium))
                         .foregroundStyle(Theme.orange)
                 }
-                Text("Blocked apps are hidden whenever you open them. Start a session only if you also want a focus timer; quitting MacClosedAwake keeps the block list.")
+                Text("Hidden apps disappear whenever they open; blocked apps ask for a challenge. Start a session only if you also want a focus timer; quitting MacClosedAwake keeps the rules.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                if snapshot.blockedBundleIds.isEmpty {
-                    Text("No apps are blocked yet. Press Block on an app below; it will be hidden the next time you open it.")
+                if blockedCount == 0, hiddenCount == 0 {
+                    Text("No apps are managed yet. Press Hide or Block on an app below; Hide needs no challenge.")
                         .font(Theme.label(10, weight: .medium))
                         .foregroundStyle(Theme.teal)
                         .fixedSize(horizontal: false, vertical: true)
@@ -340,6 +357,19 @@ struct FocusTab: View {
                 )
             }
             segment(
+                "Hide",
+                label: "Hide \(row.name) without a challenge",
+                help: "Send \(row.name) away whenever it opens; no challenge",
+                selected: row.mode == .hide
+            ) {
+                state.setFocusMode(
+                    .hide,
+                    bundleId: row.bundleId,
+                    name: row.name,
+                    path: row.path
+                )
+            }
+            segment(
                 "Block",
                 label: "Block \(row.name)",
                 help: "Hide \(row.name) whenever it opens",
@@ -364,7 +394,7 @@ struct FocusTab: View {
                     segment(
                         "Vault",
                         label: "Vault \(row.name)",
-                        help: "Move \(row.name) out of Applications",
+                        help: "Move only the .app bundle; your documents and settings stay",
                         selected: false
                     ) {
                         pendingVault = row
@@ -437,7 +467,10 @@ struct FocusTab: View {
                         .disabled(state.focusState.busy)
                     }
                 }
-                Text("Restoring requires the same challenge. The bundle moves back to its original path and is registered with Launch Services again.")
+                Text("Vault moves only the .app bundle. Your documents, settings and app data stay where they are; Restore moves the bundle back and registers it with Launch Services again.")
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(Theme.label(9))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
