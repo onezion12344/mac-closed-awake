@@ -193,8 +193,10 @@ The Worker source lives in [`worker/`](worker/) in this repo. No separate
 1. Create a Paddle account and open **Sandbox** first.
 2. **Catalog → Products**: create `MacClosedAwake Pro` and
    `MacClosedAwake Lifetime` as **one-time** prices in USD.
-   - Pro: `$19.99` (or a separate `$12.99` launch price)
-   - Lifetime: `$49.99` (or a separate `$34.99` launch price)
+   - Pro: start at the launch price `$12.99` (regular `$19.99`)
+   - Lifetime: start at the launch price `$34.99` (regular `$49.99`)
+   - After launch, create the regular prices and swap the two IDs. The landing
+     page keeps the regular price crossed out as the anchor.
 3. Copy each price ID (starts with `pri_`).
 
 ### 2. Fill the public landing config
