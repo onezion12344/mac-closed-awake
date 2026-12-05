@@ -1423,6 +1423,11 @@ section[id], header[id] { scroll-margin-top: 76px; }
         <h3 data-i18n="features.accessTitle">Always in Reach</h3>
         <p data-i18n="features.accessBody">Dashboard on launch, a menu bar popover for quick presets, and a Dock icon to reopen. Closing the window keeps the app running.</p>
       </div>
+      <div class="feature-card feature-wide reveal">
+        <div class="feature-kicker" data-i18n="features.explainedKicker">Controls</div>
+        <h3 data-i18n="features.explainedTitle">Every button, explained</h3>
+        <p data-i18n="features.explainedBody"><b>Core</b> — the badge is what macOS is doing; Eco / Full / Auto is the rule you set. Full is the normal scheduler, not a performance-core pin.<br><br><b>follows …</b> — a bare binary such as claude.exe has no app bundle, so it inherits the rule of the app that launched it; set that rule from the same menu.<br><br><b>Freeze / Unfreeze</b> — pauses CPU, not memory. A frozen app cannot answer its own Dock icon, so recover it from Workload, the MacClosedAwake Dock menu, or the menu bar.<br><br><b>Kill</b> — asks the app to quit, then force-quits only what is left after two seconds.</p>
+      </div>
     </div>
   </div>
 </section>
@@ -1879,6 +1884,9 @@ var I18N = {
     'features.access': 'Access',
     'features.accessTitle': 'Always in Reach',
     'features.accessBody': 'Dashboard on launch, a menu bar popover for quick presets, and a Dock icon to reopen. Closing the window keeps the app running.',
+    'features.explainedKicker': 'Controls',
+    'features.explainedTitle': 'Every button, explained',
+    'features.explainedBody': '<b>Core</b> — the badge is what macOS is doing; Eco / Full / Auto is the rule you set. Full is the normal scheduler, not a performance-core pin.<br><br><b>follows …</b> — a bare binary such as claude.exe has no app bundle, so it inherits the rule of the app that launched it; set that rule from the same menu.<br><br><b>Freeze / Unfreeze</b> — pauses CPU, not memory. A frozen app cannot answer its own Dock icon, so recover it from Workload, the MacClosedAwake Dock menu, or the menu bar.<br><br><b>Kill</b> — asks the app to quit, then force-quits only what is left after two seconds.', 
     'ui.kicker': 'New in 2.2',
     'ui.title': 'The Focus tab',
     'ui.sub': 'Pick an app and choose Block or Vault. Blocking needs no session. One screen, no setup wizard.',
@@ -2064,6 +2072,9 @@ var I18N = {
     'features.access': '入口',
     'features.accessTitle': '随手可用',
     'features.accessBody': '启动即打开面板，菜单栏弹出快速预设，点击 Dock 图标即可重新打开。关闭窗口后应用仍在运行。',
+    'features.explainedKicker': '按钮说明',
+    'features.explainedTitle': '每个按钮，说明白',
+    'features.explainedBody': '<b>Core</b> —— 上面是 macOS 当前的实时状态；Eco / Full / Auto 是你设置的规则。Full 是恢复正常调度，不是锁到性能核。<br><br><b>follows …</b> —— claude.exe 这样的裸二进制没有 App Bundle，会继承启动它的 App 的规则；在同一个菜单里设置那个 App 的规则即可。<br><br><b>Freeze / Unfreeze</b> —— 停的是 CPU，不是内存。被冻结的 App 无法响应自己的 Dock 图标，请从 Workload、MacClosedAwake 的 Dock 菜单或菜单栏恢复。<br><br><b>Kill</b> —— 先请求退出，两秒后仍未退出才强制结束。', 
     'ui.kicker': '2.2 新增',
     'ui.title': '专注标签页',
     'ui.sub': '选一个 App，选择屏蔽或封存。屏蔽不需要开始会话。一个屏幕，没有设置向导。',

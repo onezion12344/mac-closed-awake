@@ -227,14 +227,7 @@ struct WorkloadTab: View {
                 if state.config.agentNativeRules {
                     AgentSessionsSection()
                 }
-                Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Unfreeze resumes the whole tree, and frozen apps are unfrozen automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
-                    .font(Theme.label(10))
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Eco applies taskpolicy background QoS to the app and its helpers, biasing them to efficiency cores. Full restores the OS default. macOS has no API to force performance cores — Full means “not demoted”, not “pinned to P-cores”. The live badge is the kernel priority of the app's own process; hidden helpers that put themselves to sleep stay low on their own.")
-                    .font(Theme.label(10))
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                helpCard
             }
             .padding(20)
         }
@@ -248,6 +241,7 @@ struct WorkloadTab: View {
                     Task { await state.thawAll() }
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .help("Resume every frozen app at once.")
                 .disabled(!hasStoppedRows || state.busy.contains("memory"))
             }
             .padding(.horizontal, 20)
@@ -414,7 +408,13 @@ struct WorkloadTab: View {
                 if showsProcessCount {
                     Text("Procs").frame(width: 38, alignment: .trailing)
                 }
-                Text("Core").frame(width: coreWidth, alignment: .trailing)
+                HStack(spacing: 3) {
+                    Text("Core")
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 8))
+                        .help("Badge = what macOS is doing. Buttons = the rule you set. A bare binary follows its launcher app.")
+                }
+                .frame(width: coreWidth, alignment: .trailing)
                 Text("").frame(width: actionsWidth)
             }
             .font(Theme.label(10, weight: .semibold))
@@ -535,6 +535,7 @@ struct WorkloadTab: View {
                 .foregroundStyle(liveCoreColor(row.liveCore))
                 .lineLimit(1)
                 .fixedSize()
+                .help("What the kernel says right now. “partial” means the app's helpers have mixed priorities.")
 
             if let bundleId = row.bundleId {
                 if showsCoreSegments {
@@ -616,7 +617,7 @@ struct WorkloadTab: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Core rule for \(row.name)")
+        .help("Choose Eco, Full or Auto. Eco saves power; Full is the normal scheduler; Auto follows the front app.")
         .accessibilityLabel("Core rule for \(row.name)")
     }
 
@@ -631,7 +632,7 @@ struct WorkloadTab: View {
         }
         .buttonStyle(SecondaryButtonStyle())
         .frame(width: 20)
-        .help("Remove rule and restore Full")
+        .help("Remove this rule; the app returns to the normal macOS scheduler.")
         .accessibilityLabel("Remove rule for \(row.name)")
     }
 
@@ -702,7 +703,7 @@ struct WorkloadTab: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("This binary inherits the core rule of \(target.name). A bundle rule cannot target a bare binary; set it here.")
+        .help("This is a bare binary; it follows \(target.name). Choose a rule here to steer that app and its session.")
         .accessibilityLabel("Core rule for \(target.name), inherited by \(row.name)")
     }
 
@@ -728,6 +729,37 @@ struct WorkloadTab: View {
         let y = b.lowercased()
         guard !x.isEmpty, !y.isEmpty else { return false }
         return x == y || x.hasPrefix(y) || y.hasPrefix(x)
+    }
+
+    /// Plain-language explanation for the three rule buttons. Tooltips are
+    /// the first place a user looks; the full guide is behind the ? button.
+    private func ruleHelp(_ mode: RuleMode) -> String {
+        switch mode {
+        case .eco:
+            return "Eco — bias this app and its helpers to efficiency cores. Cooler and easier on the battery."
+        case .full:
+            return "Full — use the normal macOS scheduler. macOS cannot pin an app to performance cores."
+        case .auto:
+            return "Auto — Eco in the background, Full when in front (Pro)."
+        }
+    }
+
+    private var helpCard: some View {
+        Card {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "lightbulb")
+                    .foregroundStyle(Theme.gold)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("New to Workload?")
+                        .font(Theme.label(12, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("The Core column has two parts: the badge is what macOS is doing right now, the buttons are the rule you set. A row that says “follows Orca” is a bare binary — it inherits the rule of the app that launched it. Freeze pauses CPU, not memory. Kill is the only destructive action. Open the ? guide in the header for the full story.")
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     private func liveCoreColor(_ core: String?) -> Color {
@@ -799,6 +831,11 @@ struct WorkloadTab: View {
                     state.busy.contains("memory")
                         || (!stopped && !Sampler.isPauseable(app.name))
                 )
+                .help(
+                    stopped
+                        ? "Resume \(row.name) and its whole process tree."
+                        : "Pause \(row.name) and all its child processes. CPU stops; memory stays."
+                )
                 .accessibilityLabel("\(stopped ? "Unfreeze" : "Freeze") \(row.name)")
 
                 Button("Kill") {
@@ -810,6 +847,7 @@ struct WorkloadTab: View {
                     state.busy.contains("memory")
                         || !Sampler.isPauseable(app.name)
                 )
+                .help("Ask \(row.name) to quit, then force-quit whatever is left after two seconds.")
                 .accessibilityLabel("Kill \(row.name)")
             }
             .frame(width: actionsWidth)
@@ -853,7 +891,7 @@ struct WorkloadTab: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.busy.contains("rules"))
-                .help("Set \(mode.rawValue.capitalized) for \(row.name)")
+                .help(ruleHelp(mode))
                 .accessibilityLabel("Set \(mode.rawValue.capitalized) for \(row.name)")
             }
         }

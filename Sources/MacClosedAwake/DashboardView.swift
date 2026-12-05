@@ -26,6 +26,7 @@ struct DashboardView: View {
     @EnvironmentObject private var state: AppState
     @State private var tab: DashboardTab = DashboardView.initialTab
     @State private var showWorkloadSettings = false
+    @State private var showWorkloadGuide = false
 
     /// The window's contentMinSize owns the real minimum; the view must only
     /// fill it. A view-level minHeight larger than the content area pushes the
@@ -128,6 +129,18 @@ struct DashboardView: View {
                     .onTapGesture { state.banner = nil }
             }
             if tab == .workload {
+                Button {
+                    showWorkloadGuide = true
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .font(Theme.label(12, weight: .medium))
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("How Workload works")
+                .accessibilityLabel("How Workload works")
+                .sheet(isPresented: $showWorkloadGuide) {
+                    WorkloadGuideView()
+                }
                 Button {
                     showWorkloadSettings.toggle()
                 } label: {

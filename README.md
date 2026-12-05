@@ -75,6 +75,25 @@ Full, background → Eco. Manual rules are free for five apps.
 macOS has no cpuset, so Eco is a scheduler bias, not a hard pin. Full means "not demoted",
 not "pinned to P-cores".
 
+## Workload, explained
+
+The Workload table is dense on purpose; here is what every control means.
+
+| What you see | What it means |
+|---|---|
+| **Memory** | The same memory Activity Monitor reports (phys_footprint), not the smaller RSS figure. |
+| **CPU** | A live delta between samples, so an app that burned a core an hour ago does not look busy forever. |
+| **Procs** | How many processes belong to that row. |
+| **live eco / full / partial** | What the kernel is doing right now. `partial` means the app's helpers have mixed priorities. |
+| **Eco** | Bias the app and its helpers to the efficiency cores. Cooler, less battery. |
+| **Full** | Restore the normal macOS scheduler. This is **not** a performance-core pin — macOS has no API for that. |
+| **Auto** | Eco in the background, Full in front. Part of Pro. |
+| **follows Orca** | A bare binary (for example `claude.exe`) has no app bundle, so it inherits the rule of the app that launched it. Set that app's rule from the same menu. |
+| **Freeze / Unfreeze** | Pauses the app and every child process. CPU drops to zero; **memory stays**. Unfreeze resumes the whole tree. A frozen app cannot answer its own Dock icon — recover it from Workload, the MacClosedAwake Dock menu, or the menu bar. |
+| **Unfreeze All** | Resumes every frozen app at once. |
+| **Kill** | Asks the app to quit, then force-quits only what is left after two seconds. Unsaved work can be lost. This is the only destructive action. |
+| **?** | Opens the same explanation inside the app, next to the table. |
+
 ## Perfect for
 
 - **Vibe coding sessions** — Claude Code, Cursor, Copilot running overnight
