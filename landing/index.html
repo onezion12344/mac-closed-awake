@@ -1194,6 +1194,15 @@ section[id], header[id] { scroll-margin-top: 76px; }
 }
 .price-amount--gold { color: var(--gold); }
 .price-amount--orange { color: var(--orange); }
+.price-was {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted-dim);
+  text-decoration: line-through;
+  margin-right: 6px;
+  vertical-align: 6px;
+}
 .price-period { margin-top: 4px; margin-bottom: 22px; font-size: 13px; color: var(--muted); }
 .price-list { list-style: none; margin: 0 0 26px; padding: 0; display: flex; flex-direction: column; gap: 9px; }
 .price-list li { position: relative; padding-left: 22px; font-size: 13px; color: var(--cream-dim); line-height: 1.5; }
@@ -1204,6 +1213,14 @@ section[id], header[id] { scroll-margin-top: 76px; }
   font-weight: 700;
 }
 .price-cta { margin-top: auto; width: 100%; justify-content: center; }
+.price-cta:disabled { opacity: 0.55; cursor: not-allowed; }
+.pricing-pending {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pricing-pending[hidden] { display: none; }
 .pricing-note {
   margin-top: 22px;
   text-align: center;
@@ -1287,7 +1304,7 @@ section[id], header[id] { scroll-margin-top: 76px; }
         <span data-i18n="hero.download">Download for macOS</span>
       </a>
       <a href="#install" class="btn btn-ghost">$ brew install</a>
-      <a href="#pricing" class="btn btn-ghost btn-ghost-gold" data-i18n="hero.buy">Buy Pro — $9</a>
+      <a href="#pricing" class="btn btn-ghost btn-ghost-gold" data-i18n="hero.buy">Buy Pro — $12.99</a>
     </div>
     <a href="https://github.com/onezion12344/mac-closed-awake" target="_blank" rel="noopener" class="open-source-badge reveal reveal-delay-4">
       <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -1700,55 +1717,61 @@ npm install &amp;&amp; npm start</code>
     <div class="trial-banner reveal reveal-delay-2">
       <span class="trial-pill" data-i18n="pricing.trialPill">3 MONTHS FREE</span>
       <div class="trial-copy">
-        <b data-i18n="pricing.trialTitle">Try Pro free for three months.</b>
-        <span data-i18n="pricing.trialBody">Every install starts with the full Pro trial. No card required.</span>
+        <b data-i18n="pricing.trialTitle">Try every Pro feature free for three months.</b>
+        <span data-i18n="pricing.trialBody">No card. When the trial ends, the Free tier keeps your Mac awake.</span>
       </div>
       <a href="https://github.com/onezion12344/mac-closed-awake/releases/latest" class="btn btn-primary trial-cta" data-i18n="pricing.trialCta">Start free</a>
     </div>
 
     <div class="pricing-grid">
       <div class="price-card reveal reveal-delay-1">
-        <div class="price-kicker" data-i18n="pricing.subscription">Subscription</div>
-        <h3 class="price-name" data-i18n="pricing.monthly">Monthly</h3>
-        <div class="price-amount">$1.29</div>
-        <div class="price-period" data-i18n="pricing.perMonth">/month</div>
+        <div class="price-kicker" data-i18n="pricing.freeKicker">Free forever</div>
+        <h3 class="price-name" data-i18n="pricing.free">Free</h3>
+        <div class="price-amount">$0</div>
+        <div class="price-period" data-i18n="pricing.freePeriod">no account needed</div>
         <ul class="price-list">
-          <li data-i18n="pricing.unlimitedSessions">Unlimited sessions</li>
-          <li data-i18n="pricing.foreverMode">Forever mode</li>
-          <li data-i18n="pricing.cancelAnytime">Cancel anytime</li>
+          <li data-i18n="pricing.freeLid">Lid-close keep-awake</li>
+          <li data-i18n="pricing.freeTimers">Timers and Forever mode</li>
+          <li data-i18n="pricing.freeRules">5 manual Eco / Full rules</li>
+          <li data-i18n="pricing.freeBattery">Battery and thermal protection</li>
         </ul>
-        <a href="https://buy.stripe.com/8x26oB4OY7xM2Z04bi4ko04" target="_blank" rel="noopener" class="btn btn-ghost price-cta" data-stripe-plan="monthly" data-i18n="pricing.subscribe">Subscribe</a>
+        <a href="https://github.com/onezion12344/mac-closed-awake/releases/latest" class="btn btn-ghost price-cta" data-i18n="pricing.downloadFree">Download free</a>
       </div>
 
       <div class="price-card price-card--featured reveal reveal-delay-2">
-        <div class="price-badge" data-i18n="pricing.bestValue">BEST VALUE</div>
+        <div class="price-badge" data-i18n="pricing.launchBadge">LAUNCH PRICE</div>
         <div class="price-kicker price-kicker--gold" data-i18n="pricing.oneTime">One-time</div>
-        <h3 class="price-name" data-i18n="pricing.lifetime">Lifetime</h3>
-        <div class="price-amount price-amount--gold">$9</div>
-        <div class="price-period" data-i18n="pricing.payOnce">pay once, use forever</div>
+        <h3 class="price-name" data-i18n="pricing.pro">Pro</h3>
+        <div class="price-amount price-amount--gold"><span class="price-was">$19.99</span>$12.99</div>
+        <div class="price-period" data-i18n="pricing.proPeriod">one-time · includes 12 months of updates</div>
         <ul class="price-list">
-          <li data-i18n="pricing.unlimitedSessions">Unlimited sessions</li>
-          <li data-i18n="pricing.foreverMode">Forever mode</li>
-          <li data-i18n="pricing.allUpdates">All future updates</li>
+          <li data-i18n="pricing.proEverything">Everything in Free</li>
+          <li data-i18n="pricing.proMemory">Memory: freeze, kill, process trees</li>
+          <li data-i18n="pricing.proFocus">Focus Shield: Hide, Block, Vault</li>
+          <li data-i18n="pricing.proDisk">Disk cleanup</li>
+          <li data-i18n="pricing.proCore">Auto rules, agent rules, unlimited rules</li>
+          <li data-i18n="pricing.proMacs">2 Macs</li>
         </ul>
-        <a href="https://buy.stripe.com/00w28la9i7xM6bcfU04ko01" target="_blank" rel="noopener" class="btn btn-primary price-cta" data-stripe-plan="lifetime" data-i18n="pricing.buyLifetime">Buy Lifetime</a>
+        <button type="button" class="btn btn-primary price-cta" data-plan="pro" data-i18n="pricing.buyPro">Buy Pro</button>
       </div>
 
       <div class="price-card reveal reveal-delay-3">
-        <div class="price-kicker price-kicker--orange" data-i18n="pricing.oneTime">One-time</div>
-        <h3 class="price-name" data-i18n="pricing.updatesPack">Updates Pack</h3>
-        <div class="price-amount price-amount--orange">$18</div>
-        <div class="price-period" data-i18n="pricing.updatesLifetime">lifetime of updates</div>
+        <div class="price-kicker price-kicker--orange" data-i18n="pricing.lifetimeKicker">Best value</div>
+        <h3 class="price-name" data-i18n="pricing.lifetime">Lifetime</h3>
+        <div class="price-amount price-amount--orange"><span class="price-was">$49.99</span>$34.99</div>
+        <div class="price-period" data-i18n="pricing.lifetimePeriod">one-time · lifetime updates</div>
         <ul class="price-list">
-          <li data-i18n="pricing.currentFeatures">All current features</li>
-          <li data-i18n="pricing.priorityUpdates">Priority updates</li>
-          <li data-i18n="pricing.earlyAccess">Early access to new features</li>
+          <li data-i18n="pricing.lifetimeEverything">Everything in Pro</li>
+          <li data-i18n="pricing.lifetimeUpdates">Lifetime updates</li>
+          <li data-i18n="pricing.lifetimeMacs">3 Macs</li>
+          <li data-i18n="pricing.lifetimeSupport">Priority support and credits</li>
         </ul>
-        <a href="https://buy.stripe.com/bJe3cp5T29FU2Z06jq4ko03" target="_blank" rel="noopener" class="btn btn-ghost price-cta" data-stripe-plan="updates" data-i18n="pricing.getUpdates">Get Updates</a>
+        <button type="button" class="btn btn-ghost price-cta" data-plan="lifetime" data-i18n="pricing.buyLifetime">Buy Lifetime</button>
       </div>
     </div>
 
-    <p class="pricing-note reveal" data-i18n="pricing.secure">Secure checkout by Stripe · Instant license key · 30-day refund</p>
+    <p class="pricing-note reveal" data-i18n="pricing.secure">Secure checkout by Paddle · License delivered by email · 14-day refunds</p>
+    <p id="checkoutStatus" class="pricing-pending" hidden data-i18n="pricing.pending">Checkout is being configured. Download free or check back shortly.</p>
   </div>
 </section>
 
@@ -1814,10 +1837,11 @@ var I18N = {
     'core.pillFull': 'OS default',
     'core.pillAuto': 'front app',
     'pricing.kicker': 'Pricing',
-    'pricing.secure': 'Secure checkout by Stripe · Instant license key · 30-day refund',
+    'pricing.secure': 'Secure checkout by Paddle · License delivered by email · 14-day refunds',
+    'pricing.pending': 'Checkout is being configured. Download free or check back shortly.',
     'pricing.trialPill': '3 MONTHS FREE',
-    'pricing.trialTitle': 'Try Pro free for three months.',
-    'pricing.trialBody': 'Every install starts with the full Pro trial. No card required.',
+    'pricing.trialTitle': 'Try every Pro feature free for three months.',
+    'pricing.trialBody': 'No card. When the trial ends, the Free tier keeps your Mac awake.',
     'pricing.trialCta': 'Start free',
     'features.kicker': 'Features',
     'features.title1': 'Simple. Powerful.',
@@ -1929,25 +1953,33 @@ var I18N = {
     'install.thenBody': 'Copy the <code class="inline-code">brew install --cask mac-closed-awake</code> command, paste it into Terminal, and press <kbd>Enter</kbd>. Done!',
     'pricing.title': 'Simple Pricing',
     'pricing.sub': 'One app. Pick the plan that works for you.',
-    'pricing.subscription': 'Subscription',
-    'pricing.monthly': 'Monthly',
-    'pricing.perMonth': '/month',
-    'pricing.unlimitedSessions': 'Unlimited sessions',
-    'pricing.foreverMode': 'Forever mode',
-    'pricing.cancelAnytime': 'Cancel anytime',
-    'pricing.subscribe': 'Subscribe',
-    'pricing.bestValue': 'BEST VALUE',
     'pricing.oneTime': 'One-time',
+    'pricing.launchBadge': 'LAUNCH PRICE',
+    'pricing.freeKicker': 'Free forever',
+    'pricing.free': 'Free',
+    'pricing.freePeriod': 'no account needed',
+    'pricing.freeLid': 'Lid-close keep-awake',
+    'pricing.freeTimers': 'Timers and Forever mode',
+    'pricing.freeRules': '5 manual Eco / Full rules',
+    'pricing.freeBattery': 'Battery and thermal protection',
+    'pricing.downloadFree': 'Download free',
+    'pricing.pro': 'Pro',
+    'pricing.proPeriod': 'one-time · includes 12 months of updates',
+    'pricing.proEverything': 'Everything in Free',
+    'pricing.proMemory': 'Memory: freeze, kill, process trees',
+    'pricing.proFocus': 'Focus Shield: Hide, Block, Vault',
+    'pricing.proDisk': 'Disk cleanup',
+    'pricing.proCore': 'Auto rules, agent rules, unlimited rules',
+    'pricing.proMacs': '2 Macs',
+    'pricing.buyPro': 'Buy Pro',
+    'pricing.lifetimeKicker': 'Best value',
     'pricing.lifetime': 'Lifetime',
-    'pricing.payOnce': 'pay once, use forever',
-    'pricing.allUpdates': 'All future updates',
+    'pricing.lifetimePeriod': 'one-time · lifetime updates',
+    'pricing.lifetimeEverything': 'Everything in Pro',
+    'pricing.lifetimeUpdates': 'Lifetime updates',
+    'pricing.lifetimeMacs': '3 Macs',
+    'pricing.lifetimeSupport': 'Priority support and credits',
     'pricing.buyLifetime': 'Buy Lifetime',
-    'pricing.updatesPack': 'Updates Pack',
-    'pricing.updatesLifetime': 'lifetime of updates',
-    'pricing.currentFeatures': 'All current features',
-    'pricing.priorityUpdates': 'Priority updates',
-    'pricing.earlyAccess': 'Early access to new features',
-    'pricing.getUpdates': 'Get Updates',
     'video.kicker': 'Product Video',
     'video.title': 'Watch the sheep at work',
     'video.sub': '48 seconds of lid-closing, agent-scheduling, sleep-defying action.',
@@ -1978,7 +2010,7 @@ var I18N = {
     'hero.title2': '保持唤醒。',
     'hero.sub': '同时跑 Claude、Codex 和所有构建。合上盖子也让 Mac 保持唤醒 —— 并让调度器站在你这边。',
     'hero.download': '下载 macOS 版',
-    'hero.buy': '购买专业版 — $9',
+    'hero.buy': '购买专业版 — $12.99',
     'hero.opensource': '源码可用 · 禁止商用',
     'hero.cardLabel': '黄羊 · 保持唤醒',
     'hero.sleepDisabled': '已禁用睡眠',
@@ -2002,10 +2034,11 @@ var I18N = {
     'core.pillFull': '系统默认',
     'core.pillAuto': '前台应用',
     'pricing.kicker': '定价',
-    'pricing.secure': 'Stripe 安全结账 · 立即发放授权码 · 30 天退款',
+    'pricing.secure': 'Paddle 安全结账 · 授权码邮件发送 · 14 天退款',
+    'pricing.pending': '结账功能正在配置中。可先免费下载，稍后再来看看。',
     'pricing.trialPill': '免费 3 个月',
-    'pricing.trialTitle': '免费试用 Pro 三个月。',
-    'pricing.trialBody': '每次安装都自带完整 Pro 试用，无需绑卡。',
+    'pricing.trialTitle': '免费试用全部 Pro 功能三个月。',
+    'pricing.trialBody': '无需绑卡。试用结束后，免费版仍可让 Mac 保持唤醒。',
     'pricing.trialCta': '免费开始',
     'features.kicker': '功能',
     'features.title1': '简洁。强大。',
@@ -2117,25 +2150,33 @@ var I18N = {
     'install.thenBody': '复制 <code class="inline-code">brew install --cask mac-closed-awake</code> 命令，粘贴到终端，按 <kbd>回车</kbd>。搞定！',
     'pricing.title': '简单定价',
     'pricing.sub': '一个应用。选适合你的方案。',
-    'pricing.subscription': '订阅',
-    'pricing.monthly': '月付',
-    'pricing.perMonth': '/月',
-    'pricing.unlimitedSessions': '无限次会话',
-    'pricing.foreverMode': '永久模式',
-    'pricing.cancelAnytime': '随时取消',
-    'pricing.subscribe': '订阅',
-    'pricing.bestValue': '最超值',
     'pricing.oneTime': '一次性',
+    'pricing.launchBadge': '首发价格',
+    'pricing.freeKicker': '永久免费',
+    'pricing.free': '免费版',
+    'pricing.freePeriod': '无需账号',
+    'pricing.freeLid': '合盖保持唤醒',
+    'pricing.freeTimers': '计时器与永久模式',
+    'pricing.freeRules': '5 条手动 Eco / Full 规则',
+    'pricing.freeBattery': '电池与温度保护',
+    'pricing.downloadFree': '免费下载',
+    'pricing.pro': '专业版',
+    'pricing.proPeriod': '一次性 · 含 12 个月更新',
+    'pricing.proEverything': '包含免费版全部功能',
+    'pricing.proMemory': '内存：冻结、结束进程、进程树',
+    'pricing.proFocus': '专注护盾：隐藏、封锁、封存',
+    'pricing.proDisk': '磁盘清理',
+    'pricing.proCore': 'Auto 规则、Agent 规则、无限规则',
+    'pricing.proMacs': '2 台 Mac',
+    'pricing.buyPro': '购买专业版',
+    'pricing.lifetimeKicker': '最超值',
     'pricing.lifetime': '终身版',
-    'pricing.payOnce': '一次付费，永久使用',
-    'pricing.allUpdates': '所有未来更新',
+    'pricing.lifetimePeriod': '一次性 · 终身更新',
+    'pricing.lifetimeEverything': '包含专业版全部功能',
+    'pricing.lifetimeUpdates': '终身更新',
+    'pricing.lifetimeMacs': '3 台 Mac',
+    'pricing.lifetimeSupport': '优先支持与鸣谢',
     'pricing.buyLifetime': '购买终身版',
-    'pricing.updatesPack': '更新包',
-    'pricing.updatesLifetime': '终身更新',
-    'pricing.currentFeatures': '所有当前功能',
-    'pricing.priorityUpdates': '优先更新',
-    'pricing.earlyAccess': '新功能抢先体验',
-    'pricing.getUpdates': '获取更新',
     'video.kicker': '产品视频',
     'video.title': '看黄羊如何工作',
     'video.sub': '30 秒的合盖、扛构建、抗睡眠实战。',
@@ -2304,5 +2345,9 @@ function copyCode(btn) {
   });
 }
 </script>
+<!-- Paddle checkout: config first, then Paddle.js, then the small binding script. -->
+<script src="assets/pricing.js"></script>
+<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
+<script src="assets/checkout.js" defer></script>
 </body>
 </html>
