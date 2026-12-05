@@ -1,6 +1,6 @@
 # Liquid Glass
 
-2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. Updated in 2.18.1 with floating button surfaces and the compact Timer layout. The
+2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. Updated in 2.18.3 with the clarified frost settings, the timer start halo and the frost specular sweep. The
 earlier revision replaced the system controls with a custom approximation and
 was wrong: the app now calls SwiftUI's native `glassEffect` API for panels,
 capsules and buttons, and uses the native switch style for toggles. macOS
@@ -46,9 +46,11 @@ needed. `mca_config_set` accepts `lowMotionInLowPower`.
 
 - One spring: `.spring(response: 0.34, dampingFraction: 0.80)`.
 - Starting a keep-awake session sweeps the countdown ring from empty to the
-  selected duration over 0.65 s and lifts the ring 3%; stopping drains it. The
-  per-second countdown itself is not animated, so the ring never lags the
-  clock.
+  selected duration over 0.65 s, lifts the ring 3% and sends one soft gold
+  halo outward; stopping drains the ring. The per-second countdown itself is
+  not animated, so the ring never lags the clock.
+- The frost overlay gets a one-shot specular sweep when it appears; the melt
+  keeps its outward hole, shards and droplets.
 - The selected segmented pill and sidebar selection slide with
   `matchedGeometryEffect`; this is the Telegram-style switcher behaviour.
 - Reduce Motion switches immediately.

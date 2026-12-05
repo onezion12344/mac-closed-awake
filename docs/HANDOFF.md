@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.18.2**, macOS 14+, 222 tests / 39 suites.
+**Current:** Native 2.0, version **2.18.3**, macOS 14+, 222 tests / 39 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links, the fixed Codex film, agent-declared
 workload budgets, and the full MCP control plane are live. Remaining: a
@@ -101,8 +101,8 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.18.2`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Default** rules, native
-  Liquid Glass, and the new Low Motion in Low Power Mode option); `releases/latest` resolves to it.
+- **GitHub release `v2.18.3`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Default** rules, native
+  Liquid Glass, Low Motion in Low Power Mode, and the clarified frost settings); `releases/latest` resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
@@ -135,9 +135,17 @@ with a 15 s artifact-settle delay.
   `lowMotionInLowPower`, and the helper/ProcessInfo state decides when it
   applies.
 - **Timer start animation:** starting a session sweeps the countdown ring from
-  empty to full over 0.65 s and lifts it slightly; stopping drains it. The
-  per-second countdown stays immediate, and Low Motion / Reduce Motion skip
-  the sweep.
+  empty to full over 0.65 s, lifts it slightly and sends one soft gold halo
+  outward; stopping drains it. The per-second countdown stays immediate, and
+  Low Motion / Reduce Motion skip the effects.
+- **Frost settings copy:** the Workload settings panel now explains that the
+  overlay is only a visual for a paused app, labels the two secondary controls
+  "Where the ice shows" and "When you unfreeze", and describes every option.
+  It also states that a frozen app cannot be minimised or reopened until it is
+  unfrozen, and points to the frozen list on the MacClosedAwake Dock icon.
+  The ice now gets a one-shot specular sweep when it appears.
+- **Window recovery:** if the dashboard is minimised, activating the app
+  deminiaturizes it instead of leaving a running app with nothing on screen.
 - **Liquid Glass:** on macOS 26 the app calls native `glassEffect` for panels,
   capsules, buttons and the moving segmented selection; toggles are native
   `.switch`. Dense table row pills/actions use a cheap static gradient, and

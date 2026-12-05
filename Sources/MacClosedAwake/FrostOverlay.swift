@@ -586,6 +586,7 @@ private final class FrostIceView: NSView {
     private let texture = CALayer()
     private let edgeFrost = CAGradientLayer()
     private let sheen = CAGradientLayer()
+    private let glint = CAGradientLayer()
     private let cracks = CALayer()
     private let shards = CALayer()
     private let vignette = CAGradientLayer()
@@ -673,6 +674,19 @@ private final class FrostIceView: NSView {
         sheen.startPoint = CGPoint(x: 0.0, y: 1.0)
         sheen.endPoint = CGPoint(x: 1.0, y: 0.0)
 
+        // A narrow specular band that sweeps across the ice once when it
+        // appears. It is separate from `sheen` so moving it does not leave a
+        // transparent gap in the static reflection.
+        glint.colors = [
+            NSColor.white.withAlphaComponent(0.0).cgColor,
+            NSColor.white.withAlphaComponent(0.22).cgColor,
+            NSColor.white.withAlphaComponent(0.0).cgColor,
+        ]
+        glint.locations = [0, 0.5, 1]
+        glint.startPoint = CGPoint(x: 0, y: 0.5)
+        glint.endPoint = CGPoint(x: 1, y: 0.5)
+        glint.opacity = 0
+
         vignette.type = .radial
         vignette.colors = [
             NSColor.clear.cgColor,
@@ -691,6 +705,7 @@ private final class FrostIceView: NSView {
         ice.addSublayer(edgeFrost)
         ice.addSublayer(cracks)
         ice.addSublayer(sheen)
+        ice.addSublayer(glint)
         ice.addSublayer(shards)
         ice.addSublayer(vignette)
         ice.addSublayer(rim)
@@ -730,6 +745,10 @@ private final class FrostIceView: NSView {
         texture.frame = bounds
         edgeFrost.frame = bounds
         sheen.frame = bounds
+        // Static position; `sweepGlint()` animates the presentation only.
+        let band = max(80, bounds.width * 0.22)
+        glint.bounds = CGRect(x: 0, y: 0, width: band, height: bounds.height)
+        glint.position = CGPoint(x: -band, y: bounds.height / 2)
         cracks.frame = bounds
         shards.frame = bounds
         vignette.frame = bounds
@@ -759,6 +778,7 @@ private final class FrostIceView: NSView {
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             ice.add(fade, forKey: "frostIn")
             ice.opacity = 1
+            sweepGlint()
         case .melt:
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
@@ -773,7 +793,28 @@ private final class FrostIceView: NSView {
             ice.add(fade, forKey: "frostIn")
             ice.add(scale, forKey: "frostInScale")
             ice.opacity = 1
+            sweepGlint()
         }
+    }
+
+    /// A single specular pass, left-to-right. The layer's model position stays
+    /// off-screen, so the effect is one-shot and costs nothing afterwards.
+    private func sweepGlint() {
+        let w = bounds.width
+        guard w > 0 else { return }
+        let band = max(80, w * 0.22)
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = -band
+        move.toValue = w + band
+        move.duration = 0.85
+        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glint.add(move, forKey: "glintSweep")
+
+        let glow = CAKeyframeAnimation(keyPath: "opacity")
+        glow.values = [0, 1, 1, 0]
+        glow.keyTimes = [0, 0.18, 0.62, 1]
+        glow.duration = 0.85
+        glint.add(glow, forKey: "glintFade")
     }
 
     func setStyle(_ value: FrostEffect) {

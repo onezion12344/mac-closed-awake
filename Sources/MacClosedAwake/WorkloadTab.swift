@@ -994,6 +994,11 @@ struct WorkloadSettingsPanel: View {
                 .font(Theme.label(12, weight: .medium))
                 .foregroundStyle(Theme.text)
 
+            Text("A visual layer over apps that are frozen. Freezing itself always stops the app — the overlay only shows which ones are paused.")
+                .font(Theme.label(10))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
             LiquidSegmentedControl(
                 options: FrostEffect.allCases,
                 selection: Binding(
@@ -1010,11 +1015,11 @@ struct WorkloadSettingsPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if state.config.frostEffect != .off {
-                HStack(spacing: 8) {
-                    Text("Show")
-                        .font(Theme.label(9))
+                Divider().overlay(Theme.border)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("WHERE THE ICE SHOWS")
+                        .font(Theme.label(8, weight: .semibold))
                         .foregroundStyle(Theme.muted)
-                        .frame(width: 62, alignment: .leading)
                     LiquidSegmentedControl(
                         options: FrostVisibility.allCases,
                         selection: Binding(
@@ -1024,12 +1029,16 @@ struct WorkloadSettingsPanel: View {
                         title: { $0.title },
                         compact: true
                     )
-                }
-                HStack(spacing: 8) {
-                    Text("Animation")
-                        .font(Theme.label(9))
+                    Text(state.config.frostVisibility.detail)
+                        .font(Theme.label(10))
                         .foregroundStyle(Theme.muted)
-                        .frame(width: 62, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("WHEN YOU UNFREEZE")
+                        .font(Theme.label(8, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
                     LiquidSegmentedControl(
                         options: FrostAnimation.allCases,
                         selection: Binding(
@@ -1039,7 +1048,16 @@ struct WorkloadSettingsPanel: View {
                         title: { $0.title },
                         compact: true
                     )
+                    Text(state.config.frostAnimation.detail)
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+
+                Text("A frozen app cannot be minimised or reopened until it is unfrozen. If its window is minimised, use the frozen list on the MacClosedAwake Dock icon, or Unfreeze here.")
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.orange.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

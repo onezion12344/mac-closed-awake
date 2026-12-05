@@ -200,6 +200,7 @@ struct CountdownRing: View {
 
     @Environment(\.mcaLowMotion) private var lowMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var haloProgress: CGFloat = 1
 
     private var progress: Double {
         guard snapshot.kind == .timed, snapshot.totalDuration > 0 else {
@@ -243,8 +244,20 @@ struct CountdownRing: View {
         isActive ? 7 : 0
     }
 
+    private var haloScale: CGFloat {
+        1 + 0.30 * haloProgress
+    }
+
+    private var haloOpacity: Double {
+        max(0, 0.55 * (1 - Double(haloProgress)))
+    }
+
     var body: some View {
         ZStack {
+            Circle()
+                .stroke(Theme.gold, lineWidth: 2)
+                .scaleEffect(haloScale)
+                .opacity(haloOpacity)
             Circle()
                 .stroke(Theme.border, lineWidth: 10)
             Circle()
@@ -268,6 +281,11 @@ struct CountdownRing: View {
         .frame(width: 146, height: 146)
         .scaleEffect(isActive && !motionDisabled ? 1.03 : 1)
         .animation(scaleAnimation, value: snapshot.kind)
+        .onChange(of: snapshot.kind) { oldKind, newKind in
+            guard oldKind == .idle, newKind != .idle, !motionDisabled else { return }
+            haloProgress = 0
+            withAnimation(.easeOut(duration: 0.85)) { haloProgress = 1 }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Session \(value)")
     }

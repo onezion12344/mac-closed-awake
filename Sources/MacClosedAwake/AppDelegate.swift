@@ -75,6 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Activating the app is also the user asking to see current state. Do
     /// not wait for the 3 s health poll or 10 s memory poll to catch up.
     func applicationDidBecomeActive(_ notification: Notification) {
+        // Activating the app (Dock, Cmd-Tab, menu bar) is a request to see it.
+        // A minimised dashboard has no visible window, so bring it back
+        // instead of leaving the user with an app that appears not to open.
+        if let dashboard, dashboard.isMiniaturized {
+            dashboard.deminiaturize(nil)
+        }
         Task { [weak self] in
             guard let self else { return }
             await self.state.refreshHelper()

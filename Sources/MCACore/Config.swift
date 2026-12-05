@@ -48,8 +48,17 @@ public enum FrostVisibility: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .frontmost: return "Frontmost only"
-        case .always: return "Always"
+        case .frontmost: return "Front only"
+        case .always: return "All windows"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .frontmost:
+            return "Ice appears only while the frozen app is the active window."
+        case .always:
+            return "Ice stays on every visible window, even when another app is in front."
         }
     }
 }
@@ -65,6 +74,17 @@ public enum FrostAnimation: String, Codable, CaseIterable, Sendable {
         case .melt: return "Melt"
         case .fade: return "Fade"
         case .none: return "None"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .melt:
+            return "Ice melts outward from the Unfreeze button; shards fall and droplets run."
+        case .fade:
+            return "The ice fades out in place."
+        case .none:
+            return "The ice disappears immediately."
         }
     }
 }
