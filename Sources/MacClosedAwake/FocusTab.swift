@@ -28,6 +28,12 @@ struct FocusTab: View {
                     BannerView(text: error, tone: .error)
                         .onTapGesture { state.clearFocusError() }
                 }
+                if !state.isPro {
+                    ProGateCard(
+                        feature: "Focus Shield",
+                        detail: "Free keeps lid-close keep-awake, timers, Forever and five manual Eco/Full rules. Hide, Block, Vault and focus sessions are Pro. Turning a rule off always works."
+                    )
+                }
                 sessionCard
                 Text("Hide sends an app away with no challenge. Block adds the math / wait / typing challenge. Vault moves only the .app bundle — your documents, settings and app data stay where they are.")
                     .font(Theme.label(9))
@@ -211,11 +217,13 @@ struct FocusTab: View {
                             state.startFocusSession(minutes: minutes)
                         }
                         .buttonStyle(SecondaryButtonStyle())
+                        .disabled(!state.isPro)
                     }
                     Button("Until stopped") {
                         state.startFocusSession(minutes: nil)
                     }
                     .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!state.isPro)
                 }
             }
         }
@@ -347,7 +355,8 @@ struct FocusTab: View {
                 "Off",
                 label: "Turn off blocking for \(row.name)",
                 help: "Stop blocking \(row.name)",
-                selected: row.mode == .off
+                selected: row.mode == .off,
+                requiresPro: false
             ) {
                 state.setFocusMode(
                     .off,
@@ -416,6 +425,7 @@ struct FocusTab: View {
         label: String,
         help: String,
         selected: Bool,
+        requiresPro: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -436,7 +446,7 @@ struct FocusTab: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(label)
-        .disabled(state.focusState.busy)
+        .disabled(state.focusState.busy || (requiresPro && !state.isPro))
     }
 
     // MARK: - Vault

@@ -1,10 +1,10 @@
 # Copy to .dev.vars for `wrangler dev` (local testing).
 # Deployed secrets are set with `wrangler secret put` — never commit real values.
 # Generate a signing key pair:  node scripts/generate-activation.js --init
-# The public key must be pasted into license.js, worker/src/license.js and
-# Sources/MCACore/Licence.swift (scripts/sync-licence-key.js handles the last one).
+# The public key must be pasted into license.js; scripts/sync-licence-key.js
+# copies it into worker/src/license.js and Sources/MCACore/Licence.swift.
 
-MCA_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_YOUR_ED25519_PRIVATE_KEY\n-----END PRIVATE KEY-----"
+MCA_PRIVATE_KEY="YOUR_ED25519_PKCS8_PRIVATE_KEY_PEM"
 
 # Paddle > Developer Tools > Notifications: copy the notification secret.
 PADDLE_WEBHOOK_SECRET=pdl_ntfset_REPLACE_WITH_WEBHOOK_SECRET

@@ -8,13 +8,9 @@ const { verifyActivationCode } = require('./license')
 const mem = require('./memory')
 const core = require('./core')
 
-// ⚠️ PRODUCTION WARNING: This is a TEST Stripe link with test-mode success_url.
-// Before shipping: (1) swap to production Payment Link URL, (2) set production
-// success_url to https://mca.onezion.top/success?session_id={CHECKOUT_SESSION_ID}
-// in the Stripe dashboard (Payment Links → Edit → After payment → Redirect to URL).
-// Also replace the Stripe secret key in the CF Worker with your production key.
-const STRIPE_LIFETIME_URL = 'https://buy.stripe.com/test_eVqaER2GQdWaars23a4ko0s?success_url=https://mca.onezion12344.workers.dev/success?session_id={CHECKOUT_SESSION_ID}'
-// TODO: Replace with production Stripe lifetime payment link + live Worker domain
+// Checkout lives on the landing page (Paddle). The native 2.x dashboard uses
+// the same URL; keep the frozen 1.x line from opening a dead Stripe test link.
+const PRICING_URL = 'https://onezion12344.github.io/mac-closed-awake/#pricing'
 
 let win, tray
 let restoreTimer = null
@@ -731,7 +727,7 @@ ipcMain.handle('version', () => {
 })
 
 ipcMain.handle('upgrade', () => {
-  shell.openExternal(STRIPE_LIFETIME_URL)
+  shell.openExternal(PRICING_URL)
 })
 
 ipcMain.handle('set-battery-protect', async (_, enabled) => {
@@ -1429,7 +1425,7 @@ function updateTrayMenu() {
     })
   }
   if (!cfg.isPro) {
-    items.push({ label: 'Upgrade to Pro', click: () => shell.openExternal(STRIPE_LIFETIME_URL) })
+    items.push({ label: 'Upgrade to Pro', click: () => shell.openExternal(PRICING_URL) })
   }
   items.push({ type: 'separator' })
   items.push({

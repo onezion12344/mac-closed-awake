@@ -47,13 +47,26 @@ struct SettingsTab: View {
                         Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(Theme.gold)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Pro activated")
+                            Text("\(state.proPlanLabel) activated")
                                 .font(Theme.label(12, weight: .semibold))
                                 .foregroundStyle(Theme.text)
                             if !state.config.proEmail.isEmpty {
                                 Text(state.config.proEmail)
                                     .font(Theme.label(10))
                                     .foregroundStyle(Theme.muted)
+                            }
+                            if state.config.proPlan.lowercased() == "lifetime" {
+                                Text("Lifetime license · lifetime updates")
+                                    .font(Theme.label(9))
+                                    .foregroundStyle(Theme.muted)
+                            } else if let until = state.licenceUpdatesUntilDate {
+                                Text(
+                                    state.licenceUpdatesExpired
+                                        ? "Updates window ended \(until.formatted(date: .abbreviated, time: .omitted)) · the app keeps working"
+                                        : "Updates through \(until.formatted(date: .abbreviated, time: .omitted))"
+                                )
+                                .font(Theme.label(9))
+                                .foregroundStyle(state.licenceUpdatesExpired ? Theme.orange : Theme.muted)
                             }
                         }
                         Spacer()
@@ -74,7 +87,7 @@ struct SettingsTab: View {
                             .font(Theme.label(10))
                             .foregroundStyle(Theme.muted)
                     } else {
-                        Text("Your 3-month Pro trial has ended. Activate a code to keep Auto and unlimited rules.")
+                        Text("Your Pro trial has ended. Free keeps lid-close keep-awake, timers and Forever; activate a code to unlock Memory, Focus, Disk and Auto.")
                             .font(Theme.label(10))
                             .foregroundStyle(Theme.muted)
                     }
@@ -94,9 +107,12 @@ struct SettingsTab: View {
                 Divider().overlay(Theme.border)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    featureRow("Lid-close keep-awake, timers, Forever", free: "Included", pro: "Included")
                     featureRow("Manual Eco / Full rules", free: "5 apps", pro: "Unlimited")
-                    featureRow("Auto rule (Eco unless frontmost)", free: "—", pro: "Included")
-                    featureRow("Timer, Forever, memory panel, disk scan", free: "Included", pro: "Included")
+                    featureRow("Memory: freeze, kill, process tree", free: "—", pro: "Included")
+                    featureRow("Focus Shield: Hide, Block, Vault", free: "—", pro: "Included")
+                    featureRow("Disk cleanup", free: "—", pro: "Included")
+                    featureRow("Auto and agent-native rules", free: "—", pro: "Included")
                     featureRow("Thermal guard and battery protection", free: "Included", pro: "Included")
                 }
                 if !state.isPro {
@@ -113,7 +129,7 @@ struct SettingsTab: View {
             Button("Deactivate", role: .destructive) { state.deactivateLicence() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Auto rules and rules beyond the free limit stop being enforced. You need the activation code again to re-enable Pro.")
+            Text("Memory, Focus, Disk, Auto rules and rules beyond the free limit stop being enforced. You need the activation code again to re-enable Pro.")
         }
     }
 

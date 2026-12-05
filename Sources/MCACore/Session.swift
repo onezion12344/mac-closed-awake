@@ -423,6 +423,8 @@ public final class SessionStore {
         config.licenseKey = code
         config.isPro = verification.valid
         config.proEmail = verification.email ?? ""
+        config.proPlan = verification.plan ?? verification.tier ?? ""
+        config.proUpdatesUntil = verification.updatesUntil
         saveConfig()
         emit()
     }
@@ -431,6 +433,8 @@ public final class SessionStore {
         config.licenseKey = ""
         config.isPro = false
         config.proEmail = ""
+        config.proPlan = ""
+        config.proUpdatesUntil = nil
         saveConfig()
         emit()
     }
