@@ -83,7 +83,7 @@ if (hasFlag('--init')) {
 
   console.log('\n── Ed25519 Public Key (paste into license.js, worker/src/license.js and Licence.swift) ──')
   console.log(pubPem)
-  console.log('── Ed25519 Private Key (store in ED25519_PRIVATE_KEY env var) ──')
+  console.log('── Ed25519 Private Key (ED25519_PRIVATE_KEY locally, MCA_PRIVATE_KEY in the Worker) ──')
   console.log(privPem)
   console.log('Store the private key securely. Never commit it to the repo.\n')
   process.exit(0)
