@@ -67,7 +67,7 @@ Agents don't run as one process. Claude Code spawns node, ripgrep and tsserver; 
 spawns its own tree; a build adds workers. macOS schedules all of them with the same
 priority, so the app you're looking at competes with the one thinking in the background.
 
-The **Workload** tab assigns a core rule to the **app**, not a PID. Eco runs `taskpolicy -b` on the app
+The **Workload** tab assigns a core rule to the **app**, not a PID. The rule lives in a dedicated **Core** column beside the live kernel badge; a bare binary (for example `claude.exe`) cannot own a bundle rule, so its Core cell shows and edits the rule of the app that launched it — setting it there steers the whole terminal session. Eco runs `taskpolicy -b` on the app
 and every helper it spawns (background QoS, biased to the efficiency cores); Full runs
 `taskpolicy -B` and restores the OS default. Auto (Pro) follows the front app: front →
 Full, background → Eco. Manual rules are free for five apps.

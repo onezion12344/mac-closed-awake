@@ -537,6 +537,27 @@ public actor Sampler {
         let all = Self.treePids(roots: Array(known), listing: listing)
         let signalled = signaler(all, SIGCONT)
 
+        // A terminal session's shell, login and pty host are *ancestors* of
+        // the frozen binary, not descendants. Resuming only the recorded pids
+        // can leave the terminal wedged even though the app itself resumed.
+        // Continue the process groups of the pids and their nearest ancestors
+        // as well; that is what lets the terminal accept input again.
+        var groups = Set<pid_t>()
+        for pid in all {
+            var cursor: pid_t? = pid
+            for _ in 0 ..< 4 {
+                guard let current = cursor, current > 1 else { break }
+                let group = getpgid(current)
+                if group > 1, group != getpgrp() {
+                    groups.insert(-group)
+                }
+                cursor = listing.parent(of: current)
+            }
+        }
+        if !groups.isEmpty {
+            _ = signaler(Array(groups), SIGCONT)
+        }
+
         var stillStopped = all.filter { status(of: $0) == 4 }
         if !stillStopped.isEmpty {
             _ = signaler(stillStopped, SIGCONT)
@@ -689,7 +710,9 @@ public actor Sampler {
 
     public static func signal(_ pids: [pid_t], _ signal: Int32) -> Int {
         var count = 0
-        for pid in Set(pids) where pid > 1 {
+        // Positive pids are processes; pids below -1 are process groups.
+        // -1 (every process we may signal) and 0/1 are never sent.
+        for pid in Set(pids) where pid < -1 || pid > 1 {
             // `Darwin.` because this actor now has a kill(_:) method, which
             // would otherwise shadow the C function inside the type.
             if Darwin.kill(pid, signal) == 0 { count += 1 }

@@ -75,7 +75,18 @@ struct WorkloadTab: View {
     /// At the 640 pt window minimum the content column is only ~395 pt wide.
     /// The process count is a nice-to-have; the app name, the memory numbers
     /// and the actions are not, so that column drops first.
-    private var showsProcessCount: Bool { tableWidth >= 450 }
+    private var showsProcessCount: Bool { tableWidth >= 620 }
+    /// At the minimum window width the three rule segments do not fit in a
+    /// column; the compact form keeps the same column and moves the choices
+    /// into a menu.
+    private var showsCoreSegments: Bool { tableWidth >= 560 }
+    private var compactColumns: Bool { tableWidth < 500 }
+    private var memoryWidth: CGFloat { compactColumns ? 58 : 74 }
+    private var cpuWidth: CGFloat { compactColumns ? 40 : 50 }
+    private var coreWidth: CGFloat { showsCoreSegments ? 150 : 92 }
+    private var actionsWidth: CGFloat { compactColumns ? 98 : 124 }
+    private var primaryActionWidth: CGFloat { compactColumns ? 60 : 76 }
+    private var killActionWidth: CGFloat { compactColumns ? 34 : 44 }
 
     /// Any row that is stopped, recorded or not. Unfreeze All must cover a partial
     /// group whose record was lost; otherwise the row offers no way back.
@@ -207,15 +218,15 @@ struct WorkloadTab: View {
                     freeTierCard
                 }
                 controls
-                if state.config.agentNativeRules {
-                    AgentSessionsSection()
-                }
                 if let snapshot = state.memory, !snapshot.cpuExact {
                     Text("CPU figures are lifetime averages until the second sample lands; they are labelled rather than passed off as live.")
                         .font(Theme.label(10))
                         .foregroundStyle(Theme.muted)
                 }
                 table
+                if state.config.agentNativeRules {
+                    AgentSessionsSection()
+                }
                 Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Unfreeze resumes the whole tree, and frozen apps are unfrozen automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
@@ -398,12 +409,13 @@ struct WorkloadTab: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("App").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Memory").frame(width: 74, alignment: .trailing)
-                Text("CPU").frame(width: 50, alignment: .trailing)
+                Text("Memory").frame(width: memoryWidth, alignment: .trailing)
+                Text("CPU").frame(width: cpuWidth, alignment: .trailing)
                 if showsProcessCount {
                     Text("Procs").frame(width: 38, alignment: .trailing)
                 }
-                Text("").frame(width: 124)
+                Text("Core").frame(width: coreWidth, alignment: .trailing)
+                Text("").frame(width: actionsWidth)
             }
             .font(Theme.label(10, weight: .semibold))
             .foregroundStyle(Theme.muted)
@@ -438,8 +450,8 @@ struct WorkloadTab: View {
     }
 
     private func rowView(_ row: Row) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(row.name)
                         .font(Theme.label(12, weight: .medium))
@@ -480,33 +492,52 @@ struct WorkloadTab: View {
                             .foregroundStyle(Theme.orange)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                memoryCell(row)
-                cpuCell(row)
-                if showsProcessCount {
-                    procsCell(row)
-                }
-                actions(row)
-            }
-
-            HStack(spacing: 8) {
                 Text(row.bundleId ?? (row.kind == "bin" ? originSummary(row) : ""))
                     .font(Theme.label(9))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(row.kind == "bin" ? originDetail(row) : (row.bundleId ?? ""))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text("live \(row.liveCore ?? "—")")
-                    .font(Theme.label(9, weight: .semibold))
-                    .foregroundStyle(liveCoreColor(row.liveCore))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(width: 58, alignment: .trailing)
+            memoryCell(row)
+            cpuCell(row)
+            if showsProcessCount {
+                procsCell(row)
+            }
+            coreCell(row)
+            actions(row)
+        }
+        .padding(.vertical, 6)
+        .contextMenu {
+            // Rule-only rows have no process to act on.
+            if let app = row.sample {
+                if row.partial {
+                    Button("Finish freeze") { pendingAction = .freeze(app) }
+                }
+                if row.frozen || row.partial {
+                    Button("Unfreeze") { Task { await state.thaw(name: app.name) } }
+                }
+                Button("Kill…") { pendingAction = .kill(app) }
+            }
+        }
+    }
 
-                if let bundleId = row.bundleId {
+    /// The Core column owns both facts: the kernel's live badge and the rule
+    /// that steers the app. Binaries cannot carry a bundle rule, so their
+    /// column names the app rule they inherit instead of offering a no-op.
+    @ViewBuilder
+    private func coreCell(_ row: Row) -> some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text("live \(row.liveCore ?? "—")")
+                .font(Theme.label(9, weight: .semibold))
+                .foregroundStyle(liveCoreColor(row.liveCore))
+                .lineLimit(1)
+                .fixedSize()
+
+            if let bundleId = row.bundleId {
+                if showsCoreSegments {
                     HStack(spacing: 3) {
                         if row.locked, row.rule != nil {
                             Button("Set Full") {
@@ -525,46 +556,178 @@ struct WorkloadTab: View {
                         } else {
                             modeControl(row: row, bundleId: bundleId)
                         }
-
                         if row.rule != nil {
-                            Button {
-                                Task {
-                                    await state.removeRule(bundleId: bundleId, pids: [])
-                                }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                            }
-                            .buttonStyle(SecondaryButtonStyle())
-                            .frame(width: 24)
-                            .help("Remove rule and restore Full")
-                            .accessibilityLabel("Remove rule for \(row.name)")
+                            removeRuleButton(row: row, bundleId: bundleId)
                         } else {
-                            Spacer().frame(width: 24)
+                            Spacer().frame(width: 20)
                         }
                     }
-                    // A fixed rule column keeps the live badge on the same
-                    // x for app and binary rows.
-                    .frame(width: 140, alignment: .trailing)
                 } else {
-                    Spacer().frame(width: 140)
+                    compactRuleControl(row: row, bundleId: bundleId)
                 }
-            }
-            .padding(.leading, 2)
-        }
-        .padding(.vertical, 6)
-        .contextMenu {
-            // Rule-only rows have no process to act on.
-            if let app = row.sample {
-                if row.partial {
-                    Button("Finish freeze") { pendingAction = .freeze(app) }
-                }
-                if row.frozen || row.partial {
-                    Button("Unfreeze") { Task { await state.thaw(name: app.name) } }
-                }
-                Button("Kill…") { pendingAction = .kill(app) }
+            } else if let target = originTarget(row) {
+                binaryRuleMenu(row: row, target: target)
+            } else {
+                Text(originRuleLabel(row))
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(originRuleHelp(row))
             }
         }
+        .frame(width: coreWidth, alignment: .trailing)
+    }
+
+    private func compactRuleControl(row: Row, bundleId: String) -> some View {
+        Menu {
+            ForEach(RuleMode.allCases, id: \.self) { mode in
+                Button {
+                    Task {
+                        await state.setRule(
+                            bundleId: bundleId,
+                            name: row.name,
+                            mode: mode,
+                            pids: nil
+                        )
+                    }
+                } label: {
+                    if row.rule == mode {
+                        Label(mode.rawValue.capitalized, systemImage: "checkmark")
+                    } else {
+                        Text(mode.rawValue.capitalized)
+                    }
+                }
+            }
+            if row.rule != nil {
+                Divider()
+                Button("Remove rule", role: .destructive) {
+                    Task { await state.removeRule(bundleId: bundleId, pids: []) }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(row.rule?.rawValue.capitalized ?? "Rule")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+            }
+            .font(Theme.label(9, weight: .semibold))
+            .foregroundStyle(row.rule == nil ? Theme.muted : Theme.text)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Core rule for \(row.name)")
+        .accessibilityLabel("Core rule for \(row.name)")
+    }
+
+    private func removeRuleButton(row: Row, bundleId: String) -> some View {
+        Button {
+            Task {
+                await state.removeRule(bundleId: bundleId, pids: [])
+            }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .frame(width: 20)
+        .help("Remove rule and restore Full")
+        .accessibilityLabel("Remove rule for \(row.name)")
+    }
+
+    /// A bare binary has no bundle rule of its own; it follows the app that
+    /// launched it. Offer that app's rule here instead of a no-op control.
+    private func originTarget(_ row: Row) -> (bundleId: String, name: String)? {
+        guard let origin = row.origins.first else { return nil }
+        if let app = state.runningApps.first(where: {
+            Self.nameMatches($0.name, origin.name)
+        }) {
+            return (app.bundleId, app.name)
+        }
+        if let rule = state.rulesState.rules.first(where: {
+            Self.nameMatches($0.name, origin.name)
+        }) {
+            return (rule.bundleId, rule.name)
+        }
+        return nil
+    }
+
+    private func binaryRuleMenu(
+        row: Row,
+        target: (bundleId: String, name: String)
+    ) -> some View {
+        let current = state.rulesState.rules.first {
+            $0.bundleId == target.bundleId
+        }?.mode
+        return Menu {
+            ForEach(RuleMode.allCases, id: \.self) { mode in
+                Button {
+                    Task {
+                        await state.setRule(
+                            bundleId: target.bundleId,
+                            name: target.name,
+                            mode: mode,
+                            pids: nil
+                        )
+                    }
+                } label: {
+                    if current == mode {
+                        Label(mode.rawValue.capitalized, systemImage: "checkmark")
+                    } else {
+                        Text(mode.rawValue.capitalized)
+                    }
+                }
+            }
+            if current != nil {
+                Divider()
+                Button("Remove rule", role: .destructive) {
+                    Task {
+                        await state.removeRule(bundleId: target.bundleId, pids: [])
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(
+                    current.map { "\(target.name): \($0.rawValue.capitalized)" }
+                        ?? "follows \(target.name)"
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+            }
+            .font(Theme.label(9, weight: .semibold))
+            .foregroundStyle(current == nil ? Theme.muted : Theme.text)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("This binary inherits the core rule of \(target.name). A bundle rule cannot target a bare binary; set it here.")
+        .accessibilityLabel("Core rule for \(target.name), inherited by \(row.name)")
+    }
+
+    private func originRuleLabel(_ row: Row) -> String {
+        guard let origin = row.origins.first else { return "app rule" }
+        if let rule = state.rulesState.rules.first(where: {
+            Self.nameMatches($0.name, origin.name)
+        }) {
+            return "\(rule.name): \(rule.mode.rawValue.capitalized)"
+        }
+        return "follows \(origin.name)"
+    }
+
+    private func originRuleHelp(_ row: Row) -> String {
+        guard let origin = row.origins.first else {
+            return "Core rules target an app bundle; a binary inherits its launcher's rule."
+        }
+        return "This binary inherits the core rule of \(origin.name). Set the rule on that app in Workload; a bundle rule cannot target a bare binary."
+    }
+
+    private static func nameMatches(_ a: String, _ b: String) -> Bool {
+        let x = a.lowercased()
+        let y = b.lowercased()
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        return x == y || x.hasPrefix(y) || y.hasPrefix(x)
     }
 
     private func liveCoreColor(_ core: String?) -> Color {
@@ -586,12 +749,12 @@ struct WorkloadTab: View {
                     .font(Theme.label(9))
                     .foregroundStyle(Theme.muted)
             }
-            .frame(width: 74, alignment: .trailing)
+            .frame(width: memoryWidth, alignment: .trailing)
         } else {
             Text("—")
                 .font(Theme.number(11))
                 .foregroundStyle(Theme.muted)
-                .frame(width: 74, alignment: .trailing)
+                .frame(width: memoryWidth, alignment: .trailing)
         }
     }
 
@@ -601,12 +764,12 @@ struct WorkloadTab: View {
             Text(String(format: "%.1f%%", cpu))
                 .font(Theme.number(11))
                 .foregroundStyle(cpu >= 50 ? Theme.orange : Theme.text)
-                .frame(width: 50, alignment: .trailing)
+                .frame(width: cpuWidth, alignment: .trailing)
         } else {
             Text("—")
                 .font(Theme.number(11))
                 .foregroundStyle(Theme.muted)
-                .frame(width: 50, alignment: .trailing)
+                .frame(width: cpuWidth, alignment: .trailing)
         }
     }
 
@@ -631,7 +794,7 @@ struct WorkloadTab: View {
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .frame(width: 76)
+                .frame(width: primaryActionWidth)
                 .disabled(
                     state.busy.contains("memory")
                         || (!stopped && !Sampler.isPauseable(app.name))
@@ -642,16 +805,16 @@ struct WorkloadTab: View {
                     pendingAction = .kill(app)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .frame(width: 44)
+                .frame(width: killActionWidth)
                 .disabled(
                     state.busy.contains("memory")
                         || !Sampler.isPauseable(app.name)
                 )
                 .accessibilityLabel("Kill \(row.name)")
             }
-            .frame(width: 124)
+            .frame(width: actionsWidth)
         } else {
-            Spacer().frame(width: 124)
+            Spacer().frame(width: actionsWidth)
         }
     }
 
