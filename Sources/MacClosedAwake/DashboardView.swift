@@ -128,6 +128,9 @@ struct DashboardView: View {
                     .frame(maxWidth: 320)
                     .onTapGesture { state.banner = nil }
             }
+            if tab == .timer {
+                pinButton
+            }
             if tab == .workload {
                 Button {
                     showWorkloadGuide = true
@@ -159,6 +162,24 @@ struct DashboardView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var pinButton: some View {
+        Button {
+            state.setPinned(!state.config.pinWindow)
+        } label: {
+            Image(systemName: state.config.pinWindow ? "pin.fill" : "pin")
+                .font(Theme.label(12, weight: .medium))
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .help(
+            state.config.pinWindow
+                ? "Stop keeping the dashboard in front"
+                : "Keep the dashboard in front of other apps"
+        )
+        .accessibilityLabel(
+            state.config.pinWindow ? "Unpin dashboard" : "Pin dashboard on top"
+        )
     }
 
     private var subtitle: String {

@@ -356,6 +356,11 @@ public final class SessionStore {
         saveConfig()
     }
 
+    public func setPinWindow(_ enabled: Bool) {
+        config.pinWindow = enabled
+        saveConfig()
+    }
+
     public func setFrostOverlay(_ enabled: Bool) {
         // Preserve the chosen style when the overlay is re-enabled.
         if enabled, config.frostEffect == .off { config.frostEffect = .frost }

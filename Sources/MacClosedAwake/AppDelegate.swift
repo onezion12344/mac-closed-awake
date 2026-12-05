@@ -93,7 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .store(in: &cancellables)
         state.$config
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateStatusItem() }
+            .sink { [weak self] _ in
+                self?.updateStatusItem()
+                self?.applyPin()
+            }
             .store(in: &cancellables)
         state.$frozenNames
             .receive(on: RunLoop.main)
@@ -359,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if let forcedSize {
                 dashboard.setContentSize(forcedSize)
             }
+            applyPin()
             reveal(dashboard, activate: activate)
             return
         }
@@ -393,7 +397,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setContentSize(forcedSize)
         }
         dashboard = window
+        applyPin()
         reveal(window, activate: activate)
+    }
+
+    /// The Timer page's pin keeps the dashboard above other windows. It is a
+    /// window level, not a new window: the timer stays where the user put it.
+    private func applyPin() {
+        guard let dashboard else { return }
+        if state.config.pinWindow {
+            dashboard.level = .floating
+            dashboard.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            dashboard.hidesOnDeactivate = false
+        } else {
+            dashboard.level = .normal
+            dashboard.collectionBehavior = []
+        }
     }
 
     private func reveal(_ window: NSWindow, activate: Bool) {

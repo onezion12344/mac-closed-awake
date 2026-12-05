@@ -537,6 +537,10 @@ final class AppState: ObservableObject {
 
     /// The overlay style, visibility and animation are independent settings:
     /// changing one must not reset the others.
+    func setPinned(_ pinned: Bool) {
+        setConfig { $0.setPinWindow(pinned) }
+    }
+
     func setFrostEffect(_ effect: FrostEffect) {
         setConfig { $0.setFrostEffect(effect) }
         if effect == .off {

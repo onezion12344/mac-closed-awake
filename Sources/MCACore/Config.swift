@@ -105,6 +105,8 @@ public struct AppConfig: Codable, Equatable {
     public var trialStartedAt: Int64?
     public var remaining: Int = 0
     public var restoreWindow: Bool = true
+    /// Keep the dashboard above other windows (the pin on the Timer page).
+    public var pinWindow: Bool = false
     public var sleepGrace: Bool = true
     public var thermalGuard: Bool = true
     public var totalDuration: Int = 0
@@ -122,7 +124,7 @@ public struct AppConfig: Codable, Equatable {
         case animationPolicy, batteryProtect, forceSleep, frostOverlay, frostEffect,
              frostVisibility, frostAnimation, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
-             remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
+             remaining, restoreWindow, pinWindow, sleepGrace, thermalGuard, totalDuration,
              windowBounds, helperInstalled
     }
 
@@ -150,6 +152,7 @@ public struct AppConfig: Codable, Equatable {
         trialStartedAt = try known.decodeIfPresent(Int64.self, forKey: .trialStartedAt)
         remaining = try known.decodeIfPresent(Int.self, forKey: .remaining) ?? 0
         restoreWindow = try known.decodeIfPresent(Bool.self, forKey: .restoreWindow) ?? true
+        pinWindow = try known.decodeIfPresent(Bool.self, forKey: .pinWindow) ?? false
         sleepGrace = try known.decodeIfPresent(Bool.self, forKey: .sleepGrace) ?? true
         thermalGuard = try known.decodeIfPresent(Bool.self, forKey: .thermalGuard) ?? true
         totalDuration = try known.decodeIfPresent(Int.self, forKey: .totalDuration) ?? 0
@@ -185,6 +188,7 @@ public struct AppConfig: Codable, Equatable {
         try c.encodeIfPresent(trialStartedAt, forKey: AnyCodingKey("trialStartedAt"))
         try c.encode(remaining, forKey: AnyCodingKey("remaining"))
         try c.encode(restoreWindow, forKey: AnyCodingKey("restoreWindow"))
+        try c.encode(pinWindow, forKey: AnyCodingKey("pinWindow"))
         try c.encode(sleepGrace, forKey: AnyCodingKey("sleepGrace"))
         try c.encode(thermalGuard, forKey: AnyCodingKey("thermalGuard"))
         try c.encode(totalDuration, forKey: AnyCodingKey("totalDuration"))
