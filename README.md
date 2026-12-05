@@ -201,7 +201,7 @@ The Worker source lives in [`worker/`](worker/) in this repo. No separate
 
 ### 2. Fill the public landing config
 
-Edit [`landing/assets/pricing.js`](landing/assets/pricing.js):
+Edit [`landing/assets/pricing.js`](landing/assets/pricing.js) (added in the landing PR):
 
 | Value | Where it comes from |
 | --- | --- |
