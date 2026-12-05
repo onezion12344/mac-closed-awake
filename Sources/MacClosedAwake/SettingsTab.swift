@@ -34,7 +34,7 @@ struct SettingsTab: View {
             }
             Button("Cancel", role: .cancel) { confirmNuclear = nil }
         } message: { _ in
-            Text("Nuclear quits every user app, force-quits stragglers after five seconds, then shuts down or restarts. Unsaved work can be lost. It restores sleep and thaws frozen apps first.")
+            Text("Nuclear quits every user app, force-quits stragglers after five seconds, then shuts down or restarts. Unsaved work can be lost. It restores sleep and unfreezes frozen apps first.")
         }
     }
 
@@ -194,7 +194,7 @@ struct SettingsTab: View {
                     Text("Frost overlay on frozen apps")
                         .font(Theme.label(12, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text("A static ice layer over the frozen app's windows, with an Unlock pill. No blur, no timers and no extra permissions.")
+                    Text("A static ice layer over the frozen app's windows, with an Unfreeze pill. No blur, no timers and no extra permissions.")
                         .font(Theme.label(10))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -248,7 +248,7 @@ struct SettingsTab: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(text: "Nuclear")
-                Text("Quits every user app, force-quits stragglers after five seconds, then powers off or restarts. Thaws frozen apps and restores sleep first, so an unsaved-work prompt is never silently skipped.")
+                Text("Quits every user app, force-quits stragglers after five seconds, then powers off or restarts. Unfreezes frozen apps and restores sleep first, so an unsaved-work prompt is never silently skipped.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

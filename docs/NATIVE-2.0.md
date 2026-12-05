@@ -77,7 +77,7 @@ v3 by polling `STATUS` for up to five seconds before it reports success.
 Order matters, and it is enforced:
 
 1. obtain the shutdown grant (prompt happens before anything is touched)
-2. thaw every frozen app and restore sleep
+2. unfreeze every frozen app and restore sleep
 3. ask every regular app to terminate; wait five seconds
 4. force-terminate stragglers
 5. `sudo -n /sbin/shutdown -h|-r now`

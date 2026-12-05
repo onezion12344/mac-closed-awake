@@ -8,21 +8,29 @@ import QuartzCore
 /// This is our own borderless window, not an injected view: no Accessibility
 /// or Screen Recording permission is involved. The frozen app is SIGSTOPped,
 /// so its window bounds cannot change; the layer is built once and then idle.
-/// There is no blur, no timer and no polling — the only animations are the
+/// There is no blur, no timer and no polling. The ice is clipped to the part
+/// of the app that is actually visible, so it also works while the app is in
+/// the background (it never frosts the app in front), and a screen-saver-level
+/// window lets it follow the app into full-screen. The only animations are the
 /// short crystallise when the ice first appears and the one-shot melt when the
-/// user unlocks.
+/// user unfreezes.
 @MainActor
 final class FrostOverlayController {
     private final class Group {
         let name: String
-        let pids: Set<pid_t>
+        let targets: [FrostTargetWindow]
         let ice: [FrostWindow]
         let pill: FrostPillPanel?
         var closed = false
 
-        init(name: String, pids: Set<pid_t>, ice: [FrostWindow], pill: FrostPillPanel?) {
+        init(
+            name: String,
+            targets: [FrostTargetWindow],
+            ice: [FrostWindow],
+            pill: FrostPillPanel?
+        ) {
             self.name = name
-            self.pids = pids
+            self.targets = targets
             self.ice = ice
             self.pill = pill
         }
@@ -30,7 +38,7 @@ final class FrostOverlayController {
 
     private var groups: [String: Group] = [:]
     private var observers: [NSObjectProtocol] = []
-    private let unlock: @MainActor (String) -> Void
+    private let unfreeze: @MainActor (String) -> Void
     private let windowLister: ([Int32]) -> [FrostTargetWindow]
     /// The last app the user was in before opening our panel. A split terminal
     /// such as Orca runs sessions in a helper app that owns no window, so this
@@ -40,43 +48,62 @@ final class FrostOverlayController {
     private var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
 
     init(
-        unlock: @escaping @MainActor (String) -> Void,
+        unfreeze: @escaping @MainActor (String) -> Void,
         windowLister: @escaping ([Int32]) -> [FrostTargetWindow] = FrostOverlayController.systemWindows
     ) {
-        self.unlock = unlock
+        self.unfreeze = unfreeze
         self.windowLister = windowLister
         if let front = NSWorkspace.shared.frontmostApplication,
            front.processIdentifier != getpid() {
             lastExternalFront = (front.processIdentifier, front.localizedName ?? "")
         }
-        // The ice belongs to the frozen app, not to us: show it only while
-        // that app is frontmost, so a floating layer never frosts another app
-        // that happens to overlap it.
+
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                else {
-                    self?.frontmostChanged(to: nil)
-                    return
-                }
-                if app.processIdentifier != getpid() {
+                if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
+                    as? NSRunningApplication,
+                   app.processIdentifier != getpid() {
                     self?.lastExternalFront = (app.processIdentifier, app.localizedName ?? "")
                 }
-                self?.frontmostChanged(to: app.processIdentifier)
+                self?.updateVisibility()
             }
+        })
+
+        // A full-screen app lives in its own Space. Activation may not fire for
+        // a stopped app, so the ice also follows Space changes. This is the
+        // event that makes the overlay appear when the user returns to the
+        // app's full-screen Space.
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVisibility() }
+        })
+
+        // Closing the app that was covering a frozen window can reveal it
+        // without activating the frozen app (it is stopped).
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVisibility() }
         })
     }
 
     /// Permission-free: `CGWindowListCopyWindowInfo` returns owner pid, layer,
-    /// alpha and bounds without Screen Recording or Accessibility.
+    /// alpha and bounds without Screen Recording or Accessibility. `optionAll`
+    /// rather than `optionOnScreenOnly` so a full-screen app on another Space
+    /// is still found when the freeze is started from the dashboard.
     nonisolated static func systemWindows(for pids: [Int32]) -> [FrostTargetWindow] {
         guard !pids.isEmpty,
               let list = CGWindowListCopyWindowInfo(
-                  [.optionOnScreenOnly, .excludeDesktopElements],
+                  [.optionAll, .excludeDesktopElements],
                   kCGNullWindowID
               ) as? [[String: Any]]
         else { return [] }
@@ -103,35 +130,29 @@ final class FrostOverlayController {
         guard !targets.isEmpty else { return }
 
         var ice: [FrostWindow] = []
+        var usedTargets: [FrostTargetWindow] = []
         for target in targets {
             let frame = FrostGeometry.appKitFrame(target.frame, primaryHeight: height)
             guard frame.width >= 80, frame.height >= 60 else { continue }
             let window = FrostWindow(frame: frame)
             window.contentView = FrostIceView(frame: NSRect(origin: .zero, size: frame.size))
             ice.append(window)
+            usedTargets.append(target)
         }
         guard !ice.isEmpty else { return }
 
-        let largest = targets.max { lhs, rhs in
-            lhs.frame.width * lhs.frame.height < rhs.frame.width * rhs.frame.height
-        } ?? targets[0]
-        let mainFrame = FrostGeometry.appKitFrame(largest.frame, primaryHeight: height)
-        let screen = NSScreen.screens.first {
-            $0.frame.contains(NSPoint(x: mainFrame.midX, y: mainFrame.midY))
-        }
-        let pillFrame = FrostGeometry.pillFrame(
-            for: mainFrame,
-            size: FrostPillPanel.size,
-            visibleFrame: screen?.visibleFrame
+        let pill = FrostPillPanel(
+            frame: NSRect(origin: .zero, size: FrostPillPanel.size),
+            action: { [weak self] in self?.unfreeze(app.name) }
         )
-        let pill = FrostPillPanel(frame: pillFrame, action: { [weak self] in
-            self?.unlock(app.name)
-        })
-
-        let frontPids = Set(targetPids).union(targets.map(\.ownerPID))
-        let group = Group(name: app.name, pids: frontPids, ice: ice, pill: pill)
+        let group = Group(
+            name: app.name,
+            targets: usedTargets,
+            ice: ice,
+            pill: pill
+        )
         groups[app.name] = group
-        frontmostChanged(to: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        updateVisibility()
     }
 
     private static func nameMatches(_ a: String, _ b: String) -> Bool {
@@ -147,8 +168,9 @@ final class FrostOverlayController {
             close(group)
             return
         }
-        // The ice melts outward from the Unlock pill. The pill is on the
-        // largest window, so the other windows melt from their nearest edge.
+        // The ice melts outward from the Unfreeze pill. The pill is on the
+        // largest visible region, so the other windows melt from their nearest
+        // edge.
         let pillCenter = group.pill.map {
             NSPoint(x: $0.frame.midX, y: $0.frame.midY)
         }
@@ -201,31 +223,103 @@ final class FrostOverlayController {
 
     var activeNames: Set<String> { Set(groups.keys) }
 
-    // MARK: - Ordering
+    // MARK: - Visibility
 
-    private func orderFront(_ group: Group) {
-        guard !group.closed else { return }
-        for window in group.ice {
-            (window.contentView as? FrostIceView)?.appear()
-            window.orderFrontRegardless()
-        }
-        group.pill?.appear()
-        group.pill?.orderFrontRegardless()
-    }
+    /// Recompute which pieces of each frozen window are visible right now.
+    /// Running this on activation, Space changes and app termination keeps the
+    /// ice precise without a timer: the frozen app cannot move its own
+    /// windows, so no polling is needed.
+    private func updateVisibility() {
+        guard !groups.isEmpty else { return }
+        let height = primaryHeight
+        guard height > 0 else { return }
+        let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] ?? []
 
-    private func orderOut(_ group: Group) {
-        guard !group.closed else { return }
-        for window in group.ice { window.orderOut(nil) }
-        group.pill?.orderOut(nil)
-    }
+        for group in groups.values where !group.closed {
+            var bestIndex: Int?
+            var bestRegion: CGRect?
+            var localByIndex: [[CGRect]] = []
 
-    private func frontmostChanged(to pid: pid_t?) {
-        for group in groups.values {
-            if let pid, pid != getpid(), group.pids.contains(pid) {
-                orderFront(group)
-            } else {
-                orderOut(group)
+            for (index, target) in group.targets.enumerated() {
+                let regions = FrostGeometry.visibleRegions(target: target, in: windows)
+                let targetFrame = FrostGeometry.appKitFrame(
+                    target.frame,
+                    primaryHeight: height
+                )
+                let local = regions.map { region -> CGRect in
+                    let appKit = FrostGeometry.appKitFrame(
+                        region,
+                        primaryHeight: height
+                    )
+                    return CGRect(
+                        x: appKit.minX - targetFrame.minX,
+                        y: appKit.minY - targetFrame.minY,
+                        width: appKit.width,
+                        height: appKit.height
+                    )
+                }
+                localByIndex.append(local)
+
+                if let largest = regions.max(by: {
+                    $0.width * $0.height < $1.width * $1.height
+                }) {
+                    let area = largest.width * largest.height
+                    if let current = bestRegion,
+                       current.width * current.height >= area {
+                        continue
+                    }
+                    bestIndex = index
+                    bestRegion = largest
+                }
             }
+
+            for (index, window) in group.ice.enumerated() {
+                let view = window.contentView as? FrostIceView
+                view?.setVisible(
+                    localByIndex[index],
+                    showHint: index == bestIndex
+                )
+                if localByIndex[index].isEmpty {
+                    window.orderOut(nil)
+                } else {
+                    view?.appear()
+                    window.orderFrontRegardless()
+                }
+            }
+
+            guard let bestRegion,
+                  bestRegion.width >= FrostPillPanel.size.width + 20,
+                  bestRegion.height >= FrostPillPanel.size.height + 20
+            else {
+                group.pill?.orderOut(nil)
+                continue
+            }
+
+            let appKit = FrostGeometry.appKitFrame(bestRegion, primaryHeight: height)
+            let screen = NSScreen.screens.first {
+                $0.frame.contains(NSPoint(x: appKit.midX, y: appKit.midY))
+            }
+            var pillFrame = FrostGeometry.pillFrame(
+                for: appKit,
+                size: FrostPillPanel.size,
+                visibleFrame: screen?.visibleFrame
+            )
+            // Keep the pill inside the visible region, not merely on screen:
+            // the region can be a side strip beside another app.
+            pillFrame.origin.x = min(
+                max(pillFrame.minX, appKit.minX + 8),
+                appKit.maxX - FrostPillPanel.size.width - 8
+            )
+            pillFrame.origin.y = min(
+                max(pillFrame.minY, appKit.minY + 8),
+                appKit.maxY - FrostPillPanel.size.height - 8
+            )
+            group.pill?.setFrame(pillFrame, display: true)
+            group.pill?.appear()
+            group.pill?.orderFrontRegardless()
         }
     }
 
@@ -243,6 +337,7 @@ final class FrostOverlayController {
 
 // MARK: - Windows
 
+
 private final class FrostWindow: NSWindow {
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -250,7 +345,7 @@ private final class FrostWindow: NSWindow {
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
-        level = .floating
+        level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
@@ -273,14 +368,17 @@ private final class FrostPillPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        // `isFloatingPanel` resets the level to .floating, so it must run
+        // before the screen-saver level that lets the pill follow a
+        // full-screen app.
         isFloatingPanel = true
+        level = .screenSaver
         becomesKeyOnlyIfNeeded = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
 
-        let button = FrostUnlockButton(frame: NSRect(origin: .zero, size: frame.size))
+        let button = FrostUnfreezeButton(frame: NSRect(origin: .zero, size: frame.size))
         button.autoresizingMask = [.width, .height]
         button.actionClosure = action
         contentView = button
@@ -318,7 +416,7 @@ private final class FrostPillPanel: NSPanel {
 
 /// `.nonactivatingPanel` keeps the click from activating MacClosedAwake, so
 /// the app stays inactive and the ice remains visible through the melt.
-private final class FrostUnlockButton: NSButton {
+private final class FrostUnfreezeButton: NSButton {
     var actionClosure: (@MainActor () -> Void)?
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -329,12 +427,12 @@ private final class FrostUnlockButton: NSButton {
         wantsLayer = true
         layer?.masksToBounds = true
         contentTintColor = NSColor(calibratedRed: 0.78, green: 0.94, blue: 1, alpha: 1)
-        image = NSImage(systemSymbolName: "lock.open.fill", accessibilityDescription: "Unlock")
+        image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: "Unfreeze")
         imagePosition = .imageLeading
         imageHugsTitle = true
         imageScaling = .scaleProportionallyDown
         attributedTitle = NSAttributedString(
-            string: "Unlock",
+            string: "Unfreeze",
             attributes: [
                 .foregroundColor: NSColor.white,
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
@@ -342,8 +440,8 @@ private final class FrostUnlockButton: NSButton {
         )
         target = self
         action = #selector(fire)
-        toolTip = "Thaw this app and melt the ice"
-        setAccessibilityLabel("Unlock")
+        toolTip = "Unfreeze this app and melt the ice"
+        setAccessibilityLabel("Unfreeze")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -436,6 +534,37 @@ private final class FrostIceView: NSView {
     private let vignette = CAGradientLayer()
     private let rim = CAShapeLayer()
     private let droplets = CALayer()
+    /// Visibility clip: the ice is only drawn where the frozen app is not
+    /// covered by another app. The melt mask lives on `ice`, inside this clip.
+    private let clip = CALayer()
+    private let hint = CALayer()
+    private let hintText = CATextLayer()
+    private static let hintString: NSAttributedString = {
+        let title = NSMutableAttributedString(
+            string: "Frozen in MacClosedAwake\n",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ]
+        )
+        title.append(NSAttributedString(
+            string: "Unfreeze to use it again.",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.72),
+            ]
+        ))
+        return title
+    }()
+    private static let compactHintString = NSAttributedString(
+        string: "Frozen in MacClosedAwake",
+        attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+    )
+    private var visibleRects: [CGRect] = []
+    private var hintWanted = false
 
     private var hasAppeared = false
     private var isMelting = false
@@ -446,7 +575,9 @@ private final class FrostIceView: NSView {
         layer?.masksToBounds = true
 
         ice.masksToBounds = true
-        layer?.addSublayer(ice)
+        clip.masksToBounds = true
+        layer?.addSublayer(clip)
+        clip.addSublayer(ice)
 
         tint.colors = [
             NSColor(calibratedRed: 0.55, green: 0.80, blue: 0.98, alpha: 0.22).cgColor,
@@ -504,10 +635,27 @@ private final class FrostIceView: NSView {
         ice.addSublayer(shards)
         ice.addSublayer(vignette)
         ice.addSublayer(rim)
+
+        hint.backgroundColor = NSColor(
+            calibratedRed: 0.05, green: 0.12, blue: 0.20, alpha: 0.82
+        ).cgColor
+        hint.cornerRadius = 14
+        hint.borderWidth = 1
+        hint.borderColor = NSColor(
+            calibratedRed: 0.62, green: 0.86, blue: 1, alpha: 0.35
+        ).cgColor
+        hint.masksToBounds = true
+        hintText.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        hintText.alignmentMode = .center
+        hintText.isWrapped = true
+        hintText.string = Self.hintString
+        hint.addSublayer(hintText)
+        hint.isHidden = true
+        ice.addSublayer(hint)
         ice.opacity = 0
 
         droplets.masksToBounds = true
-        layer?.addSublayer(droplets)
+        clip.addSublayer(droplets)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -516,6 +664,7 @@ private final class FrostIceView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        clip.frame = bounds
         ice.frame = bounds
         tint.frame = bounds
         texture.frame = bounds
@@ -529,6 +678,8 @@ private final class FrostIceView: NSView {
         layoutShards()
         layoutCracks()
         layoutRim()
+        applyVisibilityMask()
+        layoutHint()
         CATransaction.commit()
     }
 
@@ -552,7 +703,94 @@ private final class FrostIceView: NSView {
         ice.opacity = 1
     }
 
-    /// One-shot melt. The ice dissolves outward from the Unlock pill (or the
+    /// Clips the ice to the visible parts of the app. Empty means a covering
+    /// app hides the whole window; the controller orders it out in that case.
+    func setVisible(_ rects: [CGRect], showHint: Bool) {
+        guard rects != visibleRects || showHint != hintWanted else { return }
+        visibleRects = rects
+        hintWanted = showHint
+        applyVisibilityMask()
+        layoutHint()
+    }
+
+    private func applyVisibilityMask() {
+        guard let layer else { return }
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 0, h > 0 else { return }
+        if visibleRects.isEmpty {
+            let mask = CAShapeLayer()
+            mask.frame = bounds
+            mask.path = CGMutablePath()
+            clip.mask = mask
+            return
+        }
+        if visibleRects.count == 1 {
+            let rect = visibleRects[0]
+            if rect.minX <= 0.5, rect.minY <= 0.5,
+               rect.maxX >= w - 0.5, rect.maxY >= h - 0.5 {
+                clip.mask = nil
+                return
+            }
+        }
+        let flipped = layer.isGeometryFlipped
+        let path = CGMutablePath()
+        for rect in visibleRects {
+            let y = flipped ? h - rect.maxY : rect.minY
+            path.addRect(CGRect(
+                x: rect.minX,
+                y: y,
+                width: rect.width,
+                height: rect.height
+            ))
+        }
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.fillColor = NSColor.white.cgColor
+        mask.path = path
+        clip.mask = mask
+    }
+
+    private func layoutHint() {
+        guard hintWanted,
+              let rect = visibleRects.max(by: {
+                  $0.width * $0.height < $1.width * $1.height
+              }),
+              rect.height >= 110
+        else {
+            hint.isHidden = true
+            return
+        }
+
+        let size: CGSize
+        let insets: (dx: CGFloat, dy: CGFloat)
+        if rect.width >= 316 {
+            size = CGSize(width: 300, height: 56)
+            insets = (12, 7)
+            hintText.string = Self.hintString
+        } else if rect.width >= 190 {
+            // Narrow window: one line, sized to the visible strip.
+            size = CGSize(width: min(rect.width - 24, 260), height: 36)
+            insets = (10, 8)
+            hintText.string = Self.compactHintString
+        } else {
+            hint.isHidden = true
+            return
+        }
+
+        let x = min(
+            max(rect.midX - size.width / 2, rect.minX + 8),
+            rect.maxX - size.width - 8
+        )
+        let y = layer?.isGeometryFlipped == true
+            ? rect.minY + 24
+            : rect.maxY - size.height - 24
+        hint.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        hintText.frame = hint.bounds.insetBy(dx: insets.dx, dy: insets.dy)
+        hint.isHidden = false
+    }
+
+    /// One-shot melt. The ice dissolves outward from the Unfreeze pill (or the
     /// centre), shards drop, and a handful of droplets fall with it.
     func melt(from viewPoint: CGPoint?, completion: @escaping () -> Void) {
         guard !isMelting else {

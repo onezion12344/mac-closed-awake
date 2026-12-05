@@ -77,7 +77,7 @@ struct WorkloadTab: View {
     /// and the actions are not, so that column drops first.
     private var showsProcessCount: Bool { tableWidth >= 450 }
 
-    /// Any row that is stopped, recorded or not. Thaw All must cover a partial
+    /// Any row that is stopped, recorded or not. Unfreeze All must cover a partial
     /// group whose record was lost; otherwise the row offers no way back.
     private var hasStoppedRows: Bool {
         (state.memory?.apps.contains { $0.frozen || $0.partial }) == true
@@ -216,7 +216,7 @@ struct WorkloadTab: View {
                         .foregroundStyle(Theme.muted)
                 }
                 table
-                Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Thaw resumes the whole tree, and frozen apps are thawed automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
+                Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Unfreeze resumes the whole tree, and frozen apps are unfrozen automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -233,7 +233,7 @@ struct WorkloadTab: View {
                     .font(Theme.label(11))
                     .foregroundStyle(Theme.muted)
                 Spacer()
-                Button(state.frozenNames.isEmpty ? "Thaw All" : "Thaw All (\(state.frozenNames.count))") {
+                Button(state.frozenNames.isEmpty ? "Unfreeze All" : "Unfreeze All (\(state.frozenNames.count))") {
                     Task { await state.thawAll() }
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -273,7 +273,7 @@ struct WorkloadTab: View {
         } message: { action in
             switch action {
             case .freeze(let app):
-                Text("Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen; Thaw resumes the whole tree.")
+                Text("Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen; Unfreeze resumes the whole tree.")
             case .kill(let app):
                 Text("Sends SIGTERM first so \(app.name) can quit cleanly, then SIGKILLs anything still running after two seconds. Unsaved work can be lost.")
             }
@@ -403,7 +403,7 @@ struct WorkloadTab: View {
                 if showsProcessCount {
                     Text("Procs").frame(width: 38, alignment: .trailing)
                 }
-                Text("").frame(width: 110)
+                Text("").frame(width: 124)
             }
             .font(Theme.label(10, weight: .semibold))
             .foregroundStyle(Theme.muted)
@@ -560,7 +560,7 @@ struct WorkloadTab: View {
                     Button("Finish freeze") { pendingAction = .freeze(app) }
                 }
                 if row.frozen || row.partial {
-                    Button("Thaw") { Task { await state.thaw(name: app.name) } }
+                    Button("Unfreeze") { Task { await state.thaw(name: app.name) } }
                 }
                 Button("Kill…") { pendingAction = .kill(app) }
             }
@@ -623,7 +623,7 @@ struct WorkloadTab: View {
         if let app = row.sample {
             let stopped = row.frozen || row.partial
             HStack(spacing: 4) {
-                Button(stopped ? "Thaw" : "Freeze") {
+                Button(stopped ? "Unfreeze" : "Freeze") {
                     if stopped {
                         Task { await state.thaw(name: app.name) }
                     } else {
@@ -631,12 +631,12 @@ struct WorkloadTab: View {
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .frame(width: 62)
+                .frame(width: 76)
                 .disabled(
                     state.busy.contains("memory")
                         || (!stopped && !Sampler.isPauseable(app.name))
                 )
-                .accessibilityLabel("\(stopped ? "Thaw" : "Freeze") \(row.name)")
+                .accessibilityLabel("\(stopped ? "Unfreeze" : "Freeze") \(row.name)")
 
                 Button("Kill") {
                     pendingAction = .kill(app)
@@ -649,9 +649,9 @@ struct WorkloadTab: View {
                 )
                 .accessibilityLabel("Kill \(row.name)")
             }
-            .frame(width: 110)
+            .frame(width: 124)
         } else {
-            Spacer().frame(width: 110)
+            Spacer().frame(width: 124)
         }
     }
 
@@ -749,7 +749,7 @@ struct WorkloadSettingsPanel: View {
 
             toggle(
                 title: "Frost overlay on frozen apps",
-                detail: "A static ice layer and an Unlock pill over a frozen app's windows. No blur, no timers and no extra permissions.",
+                detail: "A static ice layer and an Unfreeze pill over a frozen app's windows. No blur, no timers and no extra permissions.",
                 isOn: Binding(
                     get: { state.config.frostOverlay },
                     set: { state.setFrostOverlay($0) }

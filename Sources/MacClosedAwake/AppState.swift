@@ -489,7 +489,7 @@ final class AppState: ObservableObject {
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
-        // The snapshot lets Thaw All reach a partial group that has no record
+        // The snapshot lets Unfreeze All reach a partial group that has no record
         // (another tool, a job-control stop, or a crash between signal and save).
         _ = await sampler.thawAll(liveApps: memory?.apps)
         if config.frostOverlay { frost.hideAll() }
@@ -955,7 +955,7 @@ final class AppState: ObservableObject {
         }
 
         banner = Banner(
-            text: "Restoring sleep, thawing apps, and quitting everything…",
+            text: "Restoring sleep, unfreezing apps, and quitting everything…",
             tone: .info
         )
         _ = await sampler.thawAll()

@@ -1408,7 +1408,7 @@ section[id], header[id] { scroll-margin-top: 76px; }
         <div class="feature-icon icon-teal">❄️</div>
         <div class="feature-kicker" data-i18n="features.memory">Memory</div>
         <h3 data-i18n="features.memoryTitle">Freeze — or Kill — a Runaway App</h3>
-        <p data-i18n="features.memoryBody">Every app's real memory footprint, sorted. Freeze sends SIGSTOP to the app and its whole child tree — terminal sessions and their shells included — and frosts its windows with a static ice layer; click Unlock to melt it. Binary rows name who started them (via zsh · Orca Agents). Kill is the gentler force quit: SIGTERM first, SIGKILL only after two seconds.</p>
+        <p data-i18n="features.memoryBody">Every app's real memory footprint, sorted. Freeze sends SIGSTOP to the app and its whole child tree — terminal sessions and their shells included — and frosts its windows with a static ice layer clipped to the visible part; it follows the app into full-screen and stays precise in the background. Click Unfreeze to melt it. Binary rows name who started them (via zsh · Orca Agents). Kill is the gentler force quit: SIGTERM first, SIGKILL only after two seconds.</p>
       </div>
       
       <div class="feature-card reveal">
@@ -1869,7 +1869,7 @@ var I18N = {
     'features.focusBody': 'Block or vault distracting apps. A blocked app is hidden whenever you open it; the focus session is only an optional timer. Reopening one asks a math, wait, or typing challenge — no password, no Accessibility permission. Vaulted bundles are restorable, never deleted.',
     'features.memory': 'Memory',
     'features.memoryTitle': 'Freeze — or Kill — a Runaway App',
-    'features.memoryBody': "Every app's real memory footprint, sorted. Freeze sends SIGSTOP to the app and its whole child tree — terminal sessions and their shells included — and frosts its windows with a static ice layer; click Unlock to melt it. Binary rows name who started them (via zsh · Orca Agents). Kill is the gentler force quit: SIGTERM first, SIGKILL only after two seconds.",
+    'features.memoryBody': "Every app's real memory footprint, sorted. Freeze sends SIGSTOP to the app and its whole child tree — terminal sessions and their shells included — and frosts its windows with a static ice layer clipped to the visible part; it follows the app into full-screen and stays precise in the background. Click Unfreeze to melt it. Binary rows name who started them (via zsh · Orca Agents). Kill is the gentler force quit: SIGTERM first, SIGKILL only after two seconds.",
     'features.scheduler': 'Scheduler',
     'features.coreControlTitle': 'Core Control',
     'features.coreControlBody': "Steer each app toward the efficiency cores. Claude Code and Codex get a rule that follows their whole process tree — Eco is a scheduler bias, not a hard pin.",
@@ -2054,7 +2054,7 @@ var I18N = {
     'features.focusBody': '屏蔽或封存让你分心的 App。被屏蔽的 App 每次打开都会被隐藏；专注会话只是可选计时器。再次打开时会要求完成算术、等待或打字挑战——不是密码，也不需要辅助功能权限。封存的 App 可随时恢复，绝不会被删除。',
     'features.memory': '内存',
     'features.memoryTitle': '冻结或结束失控 App',
-    'features.memoryBody': '按真实内存占用排序。「冻结」把 SIGSTOP 发给 App 及其整棵子进程树（包括终端会话和其中的 shell），并给窗口盖上一层静态冰层——点 Unlock 融化。二进制行会标出是谁启动的（via zsh · Orca Agents）。「结束」更温和：先发 SIGTERM，两秒后仍未退出才用 SIGKILL。',
+    'features.memoryBody': '按真实内存占用排序。「冻结」把 SIGSTOP 发给 App 及其整棵子进程树（包括终端会话和其中的 shell），并给窗口盖上一层静态冰层——只覆盖实际可见的部分，全屏和后台都能跟着 App；点 Unfreeze 融化。二进制行会标出是谁启动的（via zsh · Orca Agents）。「结束」更温和：先发 SIGTERM，两秒后仍未退出才用 SIGKILL。',
     'features.scheduler': '调度',
     'features.coreControlTitle': '核心调度',
     'features.coreControlBody': '把每个 App 的调度偏向能效核。Claude Code 和 Codex 的规则会跟随整棵进程树 —— Eco 是调度偏好，不是硬绑定。',
