@@ -118,6 +118,21 @@ test('a legacy 1.x payload still verifies and maps tier to plan', async () => {
   assert.equal(result.updatesValid, true);
 });
 
+test('legacy monthly and updates tiers remain verifiable', async () => {
+  const { privatePem, publicPem } = testKeyPair();
+  for (const tier of ['monthly', 'updates']) {
+    const token = await signPayload(privatePem, {
+      email: 'legacy@example.com',
+      tier,
+      ts: 1_700_000_000_000,
+    });
+    const result = await verifyLicense(token, { publicKeyPem: publicPem });
+    assert.equal(result.valid, true);
+    assert.equal(result.plan, tier);
+    assert.equal(result.updatesValid, true);
+  }
+});
+
 test('malformed envelopes and missing fields are rejected', async () => {
   const { privatePem, publicPem } = testKeyPair();
   const noEmail = await signPayload(privatePem, { plan: 'pro', issued_at: 1 });

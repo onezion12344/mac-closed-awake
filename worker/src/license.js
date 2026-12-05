@@ -13,6 +13,9 @@
 
 export const PRODUCT = 'mac-closed-awake';
 export const PLANS = ['pro', 'lifetime'];
+// 1.x keys used these tiers; accept them so grandfathered buyers still pass
+// /verify. New keys are only minted as pro or lifetime.
+export const LEGACY_PLANS = ['monthly', 'updates'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const PRO_UPDATE_WINDOW_MS = 365 * DAY_MS;
@@ -190,7 +193,9 @@ export async function verifyLicense(code, options = {}) {
       return { valid: false, reason: 'Missing email or plan in payload' };
     }
     if (!PLANS.includes(plan)) {
-      return { valid: false, reason: `Unknown plan: ${plan}` };
+      if (!LEGACY_PLANS.includes(plan)) {
+        return { valid: false, reason: `Unknown plan: ${plan}` };
+      }
     }
 
     const issuedAt = numberOrNull(payload.issued_at ?? payload.ts);
