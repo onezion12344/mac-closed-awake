@@ -73,10 +73,15 @@ final class AppState: ObservableObject {
 
     /// The ice overlay is created on first use; it adds no observers or windows
     /// until an app is actually frozen.
-    lazy var frost: FrostOverlayController = FrostOverlayController { [weak self] name in
-        guard let self else { return }
-        Task { await self.thaw(name: name) }
-    }
+    lazy var frost: FrostOverlayController = FrostOverlayController(
+        effect: { [weak self] in self?.config.frostEffect ?? .frost },
+        visibility: { [weak self] in self?.config.frostVisibility ?? .always },
+        animation: { [weak self] in self?.config.frostAnimation ?? .melt },
+        unfreeze: { [weak self] name in
+            guard let self else { return }
+            Task { await self.thaw(name: name) }
+        }
+    )
 
     init() {
         let notifier = SystemNotifier()
@@ -524,9 +529,35 @@ final class AppState: ObservableObject {
             for app in memory.apps where app.frozen || app.partial {
                 frost.show(app)
             }
+            frost.applySettings()
         } else {
             frost.removeAll(animated: false)
         }
+    }
+
+    /// The overlay style, visibility and animation are independent settings:
+    /// changing one must not reset the others.
+    func setFrostEffect(_ effect: FrostEffect) {
+        setConfig { $0.setFrostEffect(effect) }
+        if effect == .off {
+            frost.removeAll(animated: false)
+            return
+        }
+        if let memory {
+            for app in memory.apps where app.frozen || app.partial {
+                frost.show(app)
+            }
+        }
+        frost.applySettings()
+    }
+
+    func setFrostVisibility(_ value: FrostVisibility) {
+        setConfig { $0.setFrostVisibility(value) }
+        frost.applySettings()
+    }
+
+    func setFrostAnimation(_ value: FrostAnimation) {
+        setConfig { $0.setFrostAnimation(value) }
     }
 
 

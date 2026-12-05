@@ -747,14 +747,7 @@ struct WorkloadSettingsPanel: View {
 
             Divider().overlay(Theme.border)
 
-            toggle(
-                title: "Frost overlay on frozen apps",
-                detail: "A static ice layer and an Unfreeze pill over a frozen app's windows. No blur, no timers and no extra permissions.",
-                isOn: Binding(
-                    get: { state.config.frostOverlay },
-                    set: { state.setFrostOverlay($0) }
-                )
-            )
+            frostSettings
 
             Divider().overlay(Theme.border)
 
@@ -776,6 +769,65 @@ struct WorkloadSettingsPanel: View {
         .frame(width: 360)
         .background(Theme.background)
         .preferredColorScheme(.dark)
+    }
+
+    private var frostSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Frost overlay")
+                .font(Theme.label(12, weight: .medium))
+                .foregroundStyle(Theme.text)
+
+            Picker("Effect", selection: Binding(
+                get: { state.config.frostEffect },
+                set: { state.setFrostEffect($0) }
+            )) {
+                ForEach(FrostEffect.allCases, id: \.self) { effect in
+                    Text(effect.title).tag(effect)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Text(state.config.frostEffect.detail)
+                .font(Theme.label(10))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if state.config.frostEffect != .off {
+                HStack(spacing: 8) {
+                    Text("Show")
+                        .font(Theme.label(9))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 62, alignment: .leading)
+                    Picker("Show", selection: Binding(
+                        get: { state.config.frostVisibility },
+                        set: { state.setFrostVisibility($0) }
+                    )) {
+                        ForEach(FrostVisibility.allCases, id: \.self) { value in
+                            Text(value.title).tag(value)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                HStack(spacing: 8) {
+                    Text("Animation")
+                        .font(Theme.label(9))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 62, alignment: .leading)
+                    Picker("Animation", selection: Binding(
+                        get: { state.config.frostAnimation },
+                        set: { state.setFrostAnimation($0) }
+                    )) {
+                        ForEach(FrostAnimation.allCases, id: \.self) { value in
+                            Text(value.title).tag(value)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+            }
+        }
     }
 
     private func toggle(

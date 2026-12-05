@@ -40,6 +40,9 @@ final class FrostOverlayController {
     private var observers: [NSObjectProtocol] = []
     private let unfreeze: @MainActor (String) -> Void
     private let windowLister: ([Int32]) -> [FrostTargetWindow]
+    private let effectProvider: () -> FrostEffect
+    private let visibilityProvider: () -> FrostVisibility
+    private let animationProvider: () -> FrostAnimation
     /// The last app the user was in before opening our panel. A split terminal
     /// such as Orca runs sessions in a helper app that owns no window, so this
     /// is the fallback surface for a frozen claude.exe row.
@@ -48,9 +51,15 @@ final class FrostOverlayController {
     private var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
 
     init(
+        effect: @escaping () -> FrostEffect = { .frost },
+        visibility: @escaping () -> FrostVisibility = { .always },
+        animation: @escaping () -> FrostAnimation = { .melt },
         unfreeze: @escaping @MainActor (String) -> Void,
         windowLister: @escaping ([Int32]) -> [FrostTargetWindow] = FrostOverlayController.systemWindows
     ) {
+        self.effectProvider = effect
+        self.visibilityProvider = visibility
+        self.animationProvider = animation
         self.unfreeze = unfreeze
         self.windowLister = windowLister
         if let front = NSWorkspace.shared.frontmostApplication,
@@ -111,6 +120,7 @@ final class FrostOverlayController {
     }
 
     func show(_ app: SampledApp) {
+        guard effectProvider() != .off else { return }
         guard groups[app.name] == nil else { return }
         let height = primaryHeight
         guard height > 0 else { return }
@@ -135,7 +145,10 @@ final class FrostOverlayController {
             let frame = FrostGeometry.appKitFrame(target.frame, primaryHeight: height)
             guard frame.width >= 80, frame.height >= 60 else { continue }
             let window = FrostWindow(frame: frame)
-            window.contentView = FrostIceView(frame: NSRect(origin: .zero, size: frame.size))
+            window.contentView = FrostIceView(
+                frame: NSRect(origin: .zero, size: frame.size),
+                style: effectProvider()
+            )
             ice.append(window)
             usedTargets.append(target)
         }
@@ -168,12 +181,14 @@ final class FrostOverlayController {
             close(group)
             return
         }
-        // The ice melts outward from the Unfreeze pill. The pill is on the
-        // largest visible region, so the other windows melt from their nearest
-        // edge.
-        let pillCenter = group.pill.map {
-            NSPoint(x: $0.frame.midX, y: $0.frame.midY)
+        switch animationProvider() {
+        case .none:
+            close(group)
+            return
+        case .fade, .melt:
+            break
         }
+
         var remaining = group.ice.count + (group.pill == nil ? 0 : 1)
         guard remaining > 0 else {
             close(group)
@@ -183,11 +198,24 @@ final class FrostOverlayController {
             remaining -= 1
             if remaining <= 0 { self?.close(group) }
         }
-        for window in group.ice {
-            let local = pillCenter.map {
-                CGPoint(x: $0.x - window.frame.minX, y: $0.y - window.frame.minY)
+
+        if animationProvider() == .fade {
+            for window in group.ice {
+                (window.contentView as? FrostIceView)?.fadeOut(completion: done)
             }
-            (window.contentView as? FrostIceView)?.melt(from: local, completion: done)
+        } else {
+            // The ice melts outward from the Unfreeze pill. The pill is on
+            // the largest visible region, so the other windows melt from their
+            // nearest edge.
+            let pillCenter = group.pill.map {
+                NSPoint(x: $0.frame.midX, y: $0.frame.midY)
+            }
+            for window in group.ice {
+                let local = pillCenter.map {
+                    CGPoint(x: $0.x - window.frame.minX, y: $0.y - window.frame.minY)
+                }
+                (window.contentView as? FrostIceView)?.melt(from: local, completion: done)
+            }
         }
         group.pill?.fadeOut(completion: done)
         // A layer that never calls back (its window was closed by the system)
@@ -238,7 +266,21 @@ final class FrostOverlayController {
             kCGNullWindowID
         ) as? [[String: Any]] ?? []
 
+        let visibility = visibilityProvider()
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for group in groups.values where !group.closed {
+            // "Frontmost only" restores the pre-2.6 behaviour: no ice while
+            // the frozen app is behind another app.
+            if visibility == .frontmost {
+                let owners = Set(group.targets.map(\.ownerPID))
+                let isFrontmost = front.map { $0 != getpid() && owners.contains($0) } ?? false
+                if !isFrontmost {
+                    for window in group.ice { window.orderOut(nil) }
+                    group.pill?.orderOut(nil)
+                    continue
+                }
+            }
+
             var bestIndex: Int?
             var bestRegion: CGRect?
             var localByIndex: [[CGRect]] = []
@@ -285,7 +327,7 @@ final class FrostOverlayController {
                 if localByIndex[index].isEmpty {
                     window.orderOut(nil)
                 } else {
-                    view?.appear()
+                    view?.appear(animation: animationProvider())
                     window.orderFrontRegardless()
                 }
             }
@@ -321,6 +363,21 @@ final class FrostOverlayController {
             group.pill?.appear()
             group.pill?.orderFrontRegardless()
         }
+    }
+
+    /// Re-applies effect and visibility after a settings change. Called by
+    /// AppState; no polling.
+    func applySettings() {
+        if effectProvider() == .off {
+            removeAll(animated: false)
+            return
+        }
+        for group in groups.values where !group.closed {
+            for window in group.ice {
+                (window.contentView as? FrostIceView)?.setStyle(effectProvider())
+            }
+        }
+        updateVisibility()
     }
 
     private func close(_ group: Group) {
@@ -565,11 +622,13 @@ private final class FrostIceView: NSView {
     )
     private var visibleRects: [CGRect] = []
     private var hintWanted = false
+    private var style: FrostEffect = .frost
 
     private var hasAppeared = false
     private var isMelting = false
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, style: FrostEffect = .frost) {
+        self.style = style
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -656,6 +715,7 @@ private final class FrostIceView: NSView {
 
         droplets.masksToBounds = true
         clip.addSublayer(droplets)
+        applyStyle()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -684,23 +744,105 @@ private final class FrostIceView: NSView {
     }
 
     /// Crystallise once, the first time the ice is actually on screen.
-    func appear() {
+    func appear(animation: FrostAnimation = .melt) {
         guard !hasAppeared else { return }
         hasAppeared = true
         guard !isMelting else { return }
+        switch animation {
+        case .none:
+            ice.opacity = 1
+        case .fade:
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.22
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ice.add(fade, forKey: "frostIn")
+            ice.opacity = 1
+        case .melt:
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.28
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 0.972
+            scale.toValue = 1
+            scale.duration = 0.36
+            scale.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ice.add(fade, forKey: "frostIn")
+            ice.add(scale, forKey: "frostInScale")
+            ice.opacity = 1
+        }
+    }
+
+    func setStyle(_ value: FrostEffect) {
+        guard style != value else { return }
+        style = value
+        applyStyle()
+    }
+
+    /// Frost is the full ice; Edge keeps a clear centre; Glass is a clean
+    /// tinted sheen. The hint and the Unfreeze pill are always part of the
+    /// style.
+    private func applyStyle() {
+        switch style {
+        case .off:
+            ice.isHidden = true
+        case .frost:
+            ice.isHidden = false
+            texture.isHidden = false
+            texture.opacity = 0.92
+            cracks.isHidden = false
+            cracks.opacity = 1
+            shards.isHidden = false
+            shards.opacity = 1
+            edgeFrost.isHidden = false
+            edgeFrost.opacity = 0.8
+            tint.opacity = 1
+            sheen.opacity = 0.8
+            vignette.opacity = 1
+        case .edge:
+            ice.isHidden = false
+            texture.isHidden = false
+            texture.opacity = 0.14
+            cracks.isHidden = true
+            shards.isHidden = false
+            shards.opacity = 0.55
+            edgeFrost.isHidden = false
+            edgeFrost.opacity = 1
+            // Keep the middle readable: only a light wash under the frost.
+            tint.opacity = 0.3
+            sheen.opacity = 0.9
+            vignette.opacity = 0.6
+        case .glass:
+            ice.isHidden = false
+            texture.isHidden = true
+            cracks.isHidden = true
+            shards.isHidden = true
+            edgeFrost.isHidden = true
+            tint.opacity = 0.8
+            sheen.opacity = 1
+            vignette.opacity = 0.35
+        }
+    }
+
+    /// A plain fade for the "Fade" animation setting.
+    func fadeOut(completion: @escaping () -> Void) {
+        guard let layer else {
+            completion()
+            return
+        }
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
+        fade.fromValue = 1
+        fade.toValue = 0
         fade.duration = 0.28
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.972
-        scale.toValue = 1
-        scale.duration = 0.36
-        scale.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        ice.add(fade, forKey: "frostIn")
-        ice.add(scale, forKey: "frostInScale")
-        ice.opacity = 1
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(completion)
+        layer.add(fade, forKey: "fadeOut")
+        layer.opacity = 0
+        CATransaction.commit()
     }
 
     /// Clips the ice to the visible parts of the app. Empty means a covering

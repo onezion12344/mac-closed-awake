@@ -186,22 +186,31 @@ struct SettingsTab: View {
 
     private var frostCard: some View {
         Card {
-            Toggle(isOn: Binding(
-                get: { state.config.frostOverlay },
-                set: { state.setFrostOverlay($0) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Frost overlay on frozen apps")
-                        .font(Theme.label(12, weight: .medium))
-                        .foregroundStyle(Theme.text)
-                    Text("A static ice layer over the frozen app's windows, with an Unfreeze pill. No blur, no timers and no extra permissions.")
-                        .font(Theme.label(10))
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Frost overlay")
+                    .font(Theme.label(12, weight: .medium))
+                    .foregroundStyle(Theme.text)
+
+                Picker("Effect", selection: Binding(
+                    get: { state.config.frostEffect },
+                    set: { state.setFrostEffect($0) }
+                )) {
+                    ForEach(FrostEffect.allCases, id: \.self) { effect in
+                        Text(effect.title).tag(effect)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Text(state.config.frostEffect.detail)
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Visibility and animation are configured in Workload → Settings.")
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .toggleStyle(.switch)
-            .tint(Theme.teal)
         }
     }
 

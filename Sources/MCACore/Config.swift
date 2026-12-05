@@ -14,6 +14,61 @@ public struct WindowBounds: Codable, Equatable {
     }
 }
 
+
+/// How the ice layer looks over a frozen app.
+public enum FrostEffect: String, Codable, CaseIterable, Sendable {
+    case off
+    case frost
+    case edge
+    case glass
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .frost: return "Frost"
+        case .edge: return "Edge"
+        case .glass: return "Glass"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .off: return "No overlay; freezing still stops the app."
+        case .frost: return "Full ice with crystals, cracks and a melting unfreeze."
+        case .edge: return "Icy edges with a clear centre."
+        case .glass: return "Clean tinted glass with a soft sheen."
+        }
+    }
+}
+
+/// When the overlay is allowed on screen.
+public enum FrostVisibility: String, Codable, CaseIterable, Sendable {
+    case frontmost
+    case always
+
+    public var title: String {
+        switch self {
+        case .frontmost: return "Frontmost only"
+        case .always: return "Always"
+        }
+    }
+}
+
+/// The unfreeze animation.
+public enum FrostAnimation: String, Codable, CaseIterable, Sendable {
+    case melt
+    case fade
+    case none
+
+    public var title: String {
+        switch self {
+        case .melt: return "Melt"
+        case .fade: return "Fade"
+        case .none: return "None"
+        }
+    }
+}
+
 /// The on-disk configuration shared with the Electron 1.12 app.
 ///
 /// Defaults here are the values `loadConfig()` produced for a fresh install in
@@ -25,8 +80,21 @@ public struct AppConfig: Codable, Equatable {
     public var animationPolicy: String = "strict"
     public var batteryProtect: Bool = true
     public var forceSleep: Bool = false
-    /// Draw the static ice layer over a frozen app's windows.
-    public var frostOverlay: Bool = true
+    /// How the ice layer looks over a frozen app. `.off` keeps freezing
+    /// silent; `.frost` is the full crystals-and-cracks layer; `.edge` keeps
+    /// the icy border with a clear centre; `.glass` is a clean tinted sheen.
+    public var frostEffect: FrostEffect = .frost
+    /// Whether the overlay only appears while the frozen app is frontmost or
+    /// also on its visible background windows.
+    public var frostVisibility: FrostVisibility = .always
+    /// The unfreeze animation: the full radial melt, a plain fade, or none.
+    public var frostAnimation: FrostAnimation = .melt
+
+    /// Backwards-compatible boolean view of `frostEffect`.
+    public var frostOverlay: Bool {
+        get { frostEffect != .off }
+        set { frostEffect = newValue ? .frost : .off }
+    }
     public var isAwake: Bool = false
     public var isPro: Bool = false
     public var keepDisplayAwake: Bool = true
@@ -51,7 +119,8 @@ public struct AppConfig: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case agentNativeRules
-        case animationPolicy, batteryProtect, forceSleep, frostOverlay, isAwake, isPro,
+        case animationPolicy, batteryProtect, forceSleep, frostOverlay, frostEffect,
+             frostVisibility, frostAnimation, isAwake, isPro,
              keepDisplayAwake, licenseKey, nuclearSudoInstalled, proEmail, trialStartedAt,
              remaining, restoreWindow, sleepGrace, thermalGuard, totalDuration,
              windowBounds, helperInstalled
@@ -63,7 +132,15 @@ public struct AppConfig: Codable, Equatable {
         animationPolicy = try known.decodeIfPresent(String.self, forKey: .animationPolicy) ?? "strict"
         batteryProtect = try known.decodeIfPresent(Bool.self, forKey: .batteryProtect) ?? true
         forceSleep = try known.decodeIfPresent(Bool.self, forKey: .forceSleep) ?? false
-        frostOverlay = try known.decodeIfPresent(Bool.self, forKey: .frostOverlay) ?? true
+        // Migrate the old boolean to the effect enum: false meant no overlay.
+        let legacyOverlay = try known.decodeIfPresent(Bool.self, forKey: .frostOverlay)
+        let effectRaw = try known.decodeIfPresent(String.self, forKey: .frostEffect)
+        frostEffect = effectRaw.flatMap(FrostEffect.init(rawValue:))
+            ?? (legacyOverlay == false ? .off : .frost)
+        let visibilityRaw = try known.decodeIfPresent(String.self, forKey: .frostVisibility)
+        frostVisibility = visibilityRaw.flatMap(FrostVisibility.init(rawValue:)) ?? .always
+        let animationRaw = try known.decodeIfPresent(String.self, forKey: .frostAnimation)
+        frostAnimation = animationRaw.flatMap(FrostAnimation.init(rawValue:)) ?? .melt
         isAwake = try known.decodeIfPresent(Bool.self, forKey: .isAwake) ?? false
         isPro = try known.decodeIfPresent(Bool.self, forKey: .isPro) ?? false
         keepDisplayAwake = try known.decodeIfPresent(Bool.self, forKey: .keepDisplayAwake) ?? true
@@ -94,7 +171,11 @@ public struct AppConfig: Codable, Equatable {
         try c.encode(animationPolicy, forKey: AnyCodingKey("animationPolicy"))
         try c.encode(batteryProtect, forKey: AnyCodingKey("batteryProtect"))
         try c.encode(forceSleep, forKey: AnyCodingKey("forceSleep"))
-        try c.encode(frostOverlay, forKey: AnyCodingKey("frostOverlay"))
+        // Keep the boolean for older builds; the enum is the source of truth.
+        try c.encode(frostEffect != .off, forKey: AnyCodingKey("frostOverlay"))
+        try c.encode(frostEffect.rawValue, forKey: AnyCodingKey("frostEffect"))
+        try c.encode(frostVisibility.rawValue, forKey: AnyCodingKey("frostVisibility"))
+        try c.encode(frostAnimation.rawValue, forKey: AnyCodingKey("frostAnimation"))
         try c.encode(isAwake, forKey: AnyCodingKey("isAwake"))
         try c.encode(isPro, forKey: AnyCodingKey("isPro"))
         try c.encode(keepDisplayAwake, forKey: AnyCodingKey("keepDisplayAwake"))

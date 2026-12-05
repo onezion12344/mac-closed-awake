@@ -357,7 +357,24 @@ public final class SessionStore {
     }
 
     public func setFrostOverlay(_ enabled: Bool) {
-        config.frostOverlay = enabled
+        // Preserve the chosen style when the overlay is re-enabled.
+        if enabled, config.frostEffect == .off { config.frostEffect = .frost }
+        if !enabled { config.frostEffect = .off }
+        saveConfig()
+    }
+
+    public func setFrostEffect(_ effect: FrostEffect) {
+        config.frostEffect = effect
+        saveConfig()
+    }
+
+    public func setFrostVisibility(_ value: FrostVisibility) {
+        config.frostVisibility = value
+        saveConfig()
+    }
+
+    public func setFrostAnimation(_ value: FrostAnimation) {
+        config.frostAnimation = value
         saveConfig()
     }
 
