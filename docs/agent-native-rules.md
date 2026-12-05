@@ -20,7 +20,7 @@ The two tabs answer different questions and use different identities.
   rules in a `[bundleId: AppRule]` dictionary
   (`Sources/MCACore/Rules.swift:10-30`), `WorkspaceAppListing` only returns
   `NSWorkspace.shared.runningApplications` entries with a bundle identifier
-  (`Sources/MCACore/Rules.swift:88-123`), and `CoreTab.rows` is built from
+  (`Sources/MCACore/Rules.swift:88-123`), and `WorkloadTab.rows` is built from
   configured rules plus `runningApps` (`Sources/MacClosedAwake/CoreTab.swift:31`).
   A bare executable has no bundle id, so it never enters that list.
 

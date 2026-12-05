@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.5.0**, macOS 14+, 207 tests / 37 suites.
+**Current:** Native 2.0, version **2.5.1**, macOS 14+, 207 tests / 37 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links and the fixed Codex film are live. Remaining: a real-card smoke test and agent-native live-path verification.
 
@@ -54,8 +54,7 @@ Other interfaces:
 | `Sources/MCACore/AgentDiscovery.swift` | agent harness/session/cwd discovery (core) |
 | `Sources/MCACore/AgentRules.swift` | session/project/harness rules (core) |
 | `Sources/MacClosedAwake/AppState.swift` | observable façade, timers, quit restore |
-| `Sources/MacClosedAwake/WorkloadTab.swift` | merged Processes + Core rules tab |
-| `Sources/MacClosedAwake/CoreTab.swift` | app-level Core rules table |
+| `Sources/MacClosedAwake/WorkloadTab.swift` | unified process + core-rule table (memory, CPU, Eco/Full/Auto, freeze/kill) |
 | `Sources/MacClosedAwake/SettingsTab.swift` | licence, trial, helper, toggles |
 | `Sources/mca-helper/` | socket daemon |
 | `scripts/test.sh` | Swift Testing with the 2026 CLT workaround |
@@ -93,7 +92,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.5.0`** with the native DMG (Workload merge, richer frost, immediate Block); `releases/latest` now resolves to it.
+- **GitHub release `v2.5.1`** with the native DMG (one-table Workload, richer frost, immediate Block); `releases/latest` now resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).

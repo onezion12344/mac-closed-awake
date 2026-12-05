@@ -1,57 +1,800 @@
+import MCACore
 import SwiftUI
 
-/// Memory, heat and core assignment answer one question — what is this Mac
-/// doing, and where is it running — so they share one sidebar entry. The
-/// process table and the per-app rule list stay separate views because each
-/// one is dense on its own; the switch is part of the tab, not the sidebar.
+/// One table for everything the Mac is doing: memory and CPU, the live core
+/// badge, the per-app Eco/Full/Auto rule, and freeze/thaw/kill. Core rules are
+/// edited in the same row as the process they steer — there is no second view
+/// to switch to, and no parallel list of the same apps.
 struct WorkloadTab: View {
     @EnvironmentObject private var state: AppState
-    @State private var mode: Mode = .processes
+    @State private var sort: SortMode = .memory
+    @State private var query = ""
+    @State private var ruleFilter: RuleFilter = .all
+    @State private var pendingAction: PendingAction?
+    @State private var tableWidth: CGFloat = 0
 
-    private enum Mode: String, CaseIterable, Identifiable {
-        case processes = "Processes"
-        case core = "Core rules"
+    private enum SortMode: String, CaseIterable {
+        case memory = "By memory"
+        case cpu = "By CPU"
+    }
+
+    /// Filters on the assigned rule, not the live kernel badge: the question
+    /// is "which apps did I put on Eco", not "which happen to be low today".
+    private enum RuleFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case eco = "Eco"
+        case full = "Full"
+        case auto = "Auto"
 
         var id: String { rawValue }
     }
 
+    /// One alert for both destructive actions. Two `.alert` modifiers on the
+    /// same view are not reliably presented together on macOS.
+    private enum PendingAction: Identifiable {
+        case freeze(SampledApp)
+        case kill(SampledApp)
+
+        var id: String {
+            switch self {
+            case .freeze(let app): return "freeze:\(app.name)"
+            case .kill(let app): return "kill:\(app.name)"
+            }
+        }
+    }
+
+    private struct TableWidthKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value = max(value, nextValue())
+        }
+    }
+
+    /// A process row and a rule-only row are the same thing here: an app the
+    /// user can steer, optionally with a live sample attached. Configured apps
+    /// that are not running still get a row so their rule stays editable.
+    private struct Row: Identifiable {
+        let id: String
+        let name: String
+        let kind: String
+        let bundleId: String?
+        let running: Bool
+        let memMB: Int?
+        let memPercent: Double?
+        let cpu: Double?
+        let processCount: Int?
+        let liveCore: String?
+        let frozen: Bool
+        let partial: Bool
+        let origins: [ProcessOrigin]
+        let rule: RuleMode?
+        let locked: Bool
+        let sample: SampledApp?
+    }
+
+    /// At the 640 pt window minimum the content column is only ~395 pt wide.
+    /// The process count is a nice-to-have; the app name, the memory numbers
+    /// and the actions are not, so that column drops first.
+    private var showsProcessCount: Bool { tableWidth >= 450 }
+
+    /// Any row that is stopped, recorded or not. Thaw All must cover a partial
+    /// group whose record was lost; otherwise the row offers no way back.
+    private var hasStoppedRows: Bool {
+        (state.memory?.apps.contains { $0.frozen || $0.partial }) == true
+    }
+
+    private var coresBusy: Double {
+        (state.memory?.apps.reduce(0) { $0 + $1.cpu } ?? 0) / 100
+    }
+
+    private var ruleIndex: [String: RulesState.Row] {
+        var out: [String: RulesState.Row] = [:]
+        for rule in state.rulesState.rules {
+            out[rule.bundleId] = rule
+        }
+        return out
+    }
+
+    private var allRows: [Row] {
+        let index = ruleIndex
+        var byBundle: [String: Row] = [:]
+        var binaries: [Row] = []
+
+        for app in state.memory?.apps ?? [] {
+            if let bundleId = app.bundleId, !bundleId.isEmpty {
+                let rule = index[bundleId]
+                byBundle[bundleId] = Row(
+                    id: bundleId,
+                    name: app.name,
+                    kind: app.kind,
+                    bundleId: bundleId,
+                    running: true,
+                    memMB: app.memMB,
+                    memPercent: app.memPercent,
+                    cpu: app.cpu,
+                    processCount: app.processCount,
+                    liveCore: app.core,
+                    frozen: app.frozen,
+                    partial: app.partial,
+                    origins: app.origins,
+                    rule: rule?.mode,
+                    locked: rule?.locked ?? false,
+                    sample: app
+                )
+            } else {
+                binaries.append(Row(
+                    id: "bin:\(app.name):\(app.pids.first ?? 0)",
+                    name: app.name,
+                    kind: app.kind,
+                    bundleId: nil,
+                    running: true,
+                    memMB: app.memMB,
+                    memPercent: app.memPercent,
+                    cpu: app.cpu,
+                    processCount: app.processCount,
+                    liveCore: app.core,
+                    frozen: app.frozen,
+                    partial: app.partial,
+                    origins: app.origins,
+                    rule: nil,
+                    locked: false,
+                    sample: app
+                ))
+            }
+        }
+
+        // A configured app that is not running has no process sample, but its
+        // rule must remain visible and editable.
+        for rule in state.rulesState.rules where byBundle[rule.bundleId] == nil {
+            byBundle[rule.bundleId] = Row(
+                id: rule.bundleId,
+                name: rule.name,
+                kind: "app",
+                bundleId: rule.bundleId,
+                running: false,
+                memMB: nil,
+                memPercent: nil,
+                cpu: nil,
+                processCount: nil,
+                liveCore: nil,
+                frozen: false,
+                partial: false,
+                origins: [],
+                rule: rule.mode,
+                locked: rule.locked,
+                sample: nil
+            )
+        }
+
+        return Array(byBundle.values) + binaries
+    }
+
+    private var rows: [Row] {
+        var result = allRows
+        if !query.isEmpty {
+            result = result.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+                    || ($0.bundleId?.localizedCaseInsensitiveContains(query) ?? false)
+            }
+        }
+        switch ruleFilter {
+        case .all: break
+        case .eco: result = result.filter { $0.rule == .eco }
+        case .full: result = result.filter { $0.rule == .full }
+        case .auto: result = result.filter { $0.rule == .auto }
+        }
+        return result.sorted {
+            switch sort {
+            case .memory:
+                let left = $0.memMB ?? -1
+                let right = $1.memMB ?? -1
+                if left != right { return left > right }
+            case .cpu:
+                let left = $0.cpu ?? -1
+                let right = $1.cpu ?? -1
+                if left != right { return left > right }
+            }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Picker("View", selection: $mode) {
-                    ForEach(Mode.allCases) { item in
-                        Text(item.rawValue).tag(item)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                summary
+                diskStrip
+                if !state.isPro {
+                    freeTierCard
+                }
+                controls
+                if state.config.agentNativeRules {
+                    AgentSessionsSection()
+                }
+                if let snapshot = state.memory, !snapshot.cpuExact {
+                    Text("CPU figures are lifetime averages until the second sample lands; they are labelled rather than passed off as live.")
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                }
+                table
+                Text("Freezing sends SIGSTOP to the app and every child process it spawned — a terminal session's shells and agents included — so CPU stops immediately. It does not free RAM: the pages stay allocated and only go cold. Thaw resumes the whole tree, and frozen apps are thawed automatically on quit. Kill is gentler than Activity Monitor's force quit: SIGTERM first, SIGKILL only after two seconds.")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Eco applies taskpolicy background QoS to the app and its helpers, biasing them to efficiency cores. Full restores the OS default. macOS has no API to force performance cores — Full means “not demoted”, not “pinned to P-cores”. The live badge is the kernel priority of the app's own process; hidden helpers that put themselves to sleep stay low on their own.")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Text("\(rows.count) \(rows.count == 1 ? "app" : "apps") · \(String(format: "%.1f", coresBusy)) cores busy")
+                    .font(Theme.label(11))
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                Button(state.frozenNames.isEmpty ? "Thaw All" : "Thaw All (\(state.frozenNames.count))") {
+                    Task { await state.thawAll() }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(!hasStoppedRows || state.busy.contains("memory"))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(Theme.surface)
+            .overlay(Rectangle().fill(Theme.border).frame(height: 1), alignment: .top)
+        }
+        .alert(
+            pendingAction.map { action -> Text in
+                switch action {
+                case .freeze(let app): return Text("Freeze \(app.name)?")
+                case .kill(let app): return Text("Kill \(app.name)?")
+                }
+            } ?? Text(""),
+            isPresented: Binding(
+                get: { pendingAction != nil },
+                set: { if !$0 { pendingAction = nil } }
+            ),
+            presenting: pendingAction
+        ) { action in
+            switch action {
+            case .freeze(let app):
+                Button("Freeze", role: .destructive) {
+                    pendingAction = nil
+                    Task { await state.freeze(app) }
+                }
+            case .kill(let app):
+                Button("Kill", role: .destructive) {
+                    pendingAction = nil
+                    Task { await state.kill(app) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingAction = nil }
+        } message: { action in
+            switch action {
+            case .freeze(let app):
+                Text("Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen; Thaw resumes the whole tree.")
+            case .kill(let app):
+                Text("Sends SIGTERM first so \(app.name) can quit cleanly, then SIGKILLs anything still running after two seconds. Unsaved work can be lost.")
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var summary: some View {
+        Card {
+            HStack(alignment: .top, spacing: 24) {
+                if let system = state.memory?.system {
+                    metric("RAM", Format.megabytes(system.totalRAMMB))
+                    metric(
+                        "Pressure free",
+                        system.pressureFreePct.map { String(format: "%.0f%%", $0) } ?? "—"
+                    )
+                    metric(
+                        "Swap",
+                        system.swap.map { Format.megabytes($0.usedMB) } ?? "—"
+                    )
+                } else {
+                    Text("Sampling…")
+                        .font(Theme.label(12))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(Theme.label(10))
+                .foregroundStyle(Theme.muted)
+            Text(value)
+                .font(Theme.number(16))
+                .foregroundStyle(Theme.text)
+        }
+    }
+
+    @ViewBuilder
+    private var diskStrip: some View {
+        if let disk = state.memory?.system.disk, disk.usedPct >= 90 {
+            BannerView(
+                text: "Disk \(disk.usedPct)% full — \(String(format: "%.0f", disk.freeGB)) GB free. A low disk can make hibernation fail.",
+                tone: .warning
+            )
+        }
+    }
+
+    private var freeTierCard: some View {
+        Card {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(Theme.gold)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(state.rulesState.activeCount) of \(state.rulesState.limit) free app rules in use")
+                        .font(Theme.label(12, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("Free covers manual Eco or Full for five apps. Auto follows the front app and is part of Pro. Rules beyond the free limit stay on disk but are shown locked and are never enforced.")
+                        .font(Theme.label(10))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("Unlock Pro") { state.openUpgrade() }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Picker("Sort", selection: $sort) {
+                    ForEach(SortMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 200)
+
+                TextField("Search apps or bundle IDs", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    Task { await state.refreshMemory() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Refresh sample")
+                .accessibilityLabel("Refresh workload sample")
+            }
+
+            HStack(spacing: 8) {
+                Text("Core rule")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                Picker("Core rule", selection: $ruleFilter) {
+                    ForEach(RuleFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: 240)
-
-                Text(
-                    mode == .processes
-                        ? "Memory, CPU and freeze controls"
-                        : "Efficiency cores, performance cores and Auto"
-                )
-                .font(Theme.label(10))
-                .foregroundStyle(Theme.muted)
-                .lineLimit(1)
-
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background(Theme.surface)
+        }
+    }
 
-            Rectangle()
-                .fill(Theme.border)
-                .frame(height: 1)
+    // MARK: - Table
 
-            switch mode {
-            case .processes:
-                MemoryTab()
-            case .core:
-                CoreTab()
+    private var table: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text("App").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Memory").frame(width: 74, alignment: .trailing)
+                Text("CPU").frame(width: 50, alignment: .trailing)
+                if showsProcessCount {
+                    Text("Procs").frame(width: 38, alignment: .trailing)
+                }
+                Text("").frame(width: 110)
+            }
+            .font(Theme.label(10, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .padding(.vertical, 6)
+
+            if rows.isEmpty {
+                Text(state.memory == nil ? "Sampling…" : "No apps match.")
+                    .font(Theme.label(12))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity)
+            }
+
+            ForEach(rows) { row in
+                Divider().overlay(Theme.border)
+                rowView(row)
             }
         }
+        .padding(.horizontal, 12)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: TableWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(TableWidthKey.self) { tableWidth = $0 }
+    }
+
+    private func rowView(_ row: Row) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(row.name)
+                        .font(Theme.label(12, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if row.kind == "bin" {
+                        Text("bin")
+                            .font(Theme.label(9))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    if !row.running {
+                        Text("not running")
+                            .font(Theme.label(8))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    if row.locked {
+                        Text("LOCKED")
+                            .font(Theme.label(8, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Theme.gold.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                    if row.frozen {
+                        Text("FROZEN")
+                            .font(Theme.label(8, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Theme.gold.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                    if row.partial {
+                        Text("partial stop")
+                            .font(Theme.label(8, weight: .medium))
+                            .foregroundStyle(Theme.orange)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                memoryCell(row)
+                cpuCell(row)
+                if showsProcessCount {
+                    procsCell(row)
+                }
+                actions(row)
+            }
+
+            HStack(spacing: 8) {
+                Text(row.bundleId ?? (row.kind == "bin" ? originSummary(row) : ""))
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(row.kind == "bin" ? originDetail(row) : (row.bundleId ?? ""))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text("live \(row.liveCore ?? "—")")
+                    .font(Theme.label(9, weight: .semibold))
+                    .foregroundStyle(liveCoreColor(row.liveCore))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(width: 58, alignment: .trailing)
+
+                if let bundleId = row.bundleId {
+                    HStack(spacing: 3) {
+                        if row.locked, row.rule != nil {
+                            Button("Set Full") {
+                                Task {
+                                    await state.setRule(
+                                        bundleId: bundleId,
+                                        name: row.name,
+                                        mode: .full,
+                                        pids: nil
+                                    )
+                                }
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .help("This rule is beyond the free limit. Setting Full makes it enforceable.")
+                            .accessibilityLabel("Set Full for \(row.name)")
+                        } else {
+                            modeControl(row: row, bundleId: bundleId)
+                        }
+
+                        if row.rule != nil {
+                            Button {
+                                Task {
+                                    await state.removeRule(bundleId: bundleId, pids: [])
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .frame(width: 24)
+                            .help("Remove rule and restore Full")
+                            .accessibilityLabel("Remove rule for \(row.name)")
+                        } else {
+                            Spacer().frame(width: 24)
+                        }
+                    }
+                    // A fixed rule column keeps the live badge on the same
+                    // x for app and binary rows.
+                    .frame(width: 140, alignment: .trailing)
+                } else {
+                    Spacer().frame(width: 140)
+                }
+            }
+            .padding(.leading, 2)
+        }
+        .padding(.vertical, 6)
+        .contextMenu {
+            // Rule-only rows have no process to act on.
+            if let app = row.sample {
+                if row.partial {
+                    Button("Finish freeze") { pendingAction = .freeze(app) }
+                }
+                if row.frozen || row.partial {
+                    Button("Thaw") { Task { await state.thaw(name: app.name) } }
+                }
+                Button("Kill…") { pendingAction = .kill(app) }
+            }
+        }
+    }
+
+    private func liveCoreColor(_ core: String?) -> Color {
+        switch core {
+        case "eco": return Theme.teal
+        case "partial": return Theme.orange
+        default: return Theme.muted
+        }
+    }
+
+    @ViewBuilder
+    private func memoryCell(_ row: Row) -> some View {
+        if let mem = row.memMB, let percent = row.memPercent {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(Format.megabytes(mem))
+                    .font(Theme.number(11))
+                    .foregroundStyle(Theme.text)
+                Text(String(format: "%.1f%%", percent))
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+            }
+            .frame(width: 74, alignment: .trailing)
+        } else {
+            Text("—")
+                .font(Theme.number(11))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 74, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func cpuCell(_ row: Row) -> some View {
+        if let cpu = row.cpu {
+            Text(String(format: "%.1f%%", cpu))
+                .font(Theme.number(11))
+                .foregroundStyle(cpu >= 50 ? Theme.orange : Theme.text)
+                .frame(width: 50, alignment: .trailing)
+        } else {
+            Text("—")
+                .font(Theme.number(11))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 50, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func procsCell(_ row: Row) -> some View {
+        Text(row.processCount.map(String.init) ?? "—")
+            .font(Theme.number(11))
+            .foregroundStyle(Theme.muted)
+            .frame(width: 38, alignment: .trailing)
+    }
+
+    @ViewBuilder
+    private func actions(_ row: Row) -> some View {
+        if let app = row.sample {
+            let stopped = row.frozen || row.partial
+            HStack(spacing: 4) {
+                Button(stopped ? "Thaw" : "Freeze") {
+                    if stopped {
+                        Task { await state.thaw(name: app.name) }
+                    } else {
+                        pendingAction = .freeze(app)
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .frame(width: 62)
+                .disabled(
+                    state.busy.contains("memory")
+                        || (!stopped && !Sampler.isPauseable(app.name))
+                )
+                .accessibilityLabel("\(stopped ? "Thaw" : "Freeze") \(row.name)")
+
+                Button("Kill") {
+                    pendingAction = .kill(app)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .frame(width: 44)
+                .disabled(
+                    state.busy.contains("memory")
+                        || !Sampler.isPauseable(app.name)
+                )
+                .accessibilityLabel("Kill \(row.name)")
+            }
+            .frame(width: 110)
+        } else {
+            Spacer().frame(width: 110)
+        }
+    }
+
+    private func modeControl(row: Row, bundleId: String) -> some View {
+        HStack(spacing: 3) {
+            ForEach(RuleMode.allCases, id: \.self) { mode in
+                let selected = row.rule == mode
+                let proGated = mode == .auto && !state.isPro
+                Button {
+                    Task {
+                        await state.setRule(
+                            bundleId: bundleId,
+                            name: row.name,
+                            mode: mode,
+                            pids: nil
+                        )
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(mode.rawValue.capitalized)
+                        if proGated {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 7))
+                        }
+                    }
+                    .font(Theme.label(9, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(
+                        selected
+                            ? AnyShapeStyle(Theme.accent)
+                            : AnyShapeStyle(Theme.surface)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(state.busy.contains("rules"))
+                .help("Set \(mode.rawValue.capitalized) for \(row.name)")
+                .accessibilityLabel("Set \(mode.rawValue.capitalized) for \(row.name)")
+            }
+        }
+    }
+
+    /// "via zsh · Orca Agents" for a binary started by a shell inside an app;
+    /// "via launchd" for a daemon. The immediate parent is the part the user
+    /// recognises, the app is the part that tells them where to look.
+    private func originSummary(_ row: Row) -> String {
+        guard let first = row.origins.first else { return "" }
+        let extra = row.origins.count > 1 ? " +\(row.origins.count - 1)" : ""
+        if let parent = first.chain.first, parent != first.name {
+            return "via \(parent) · \(first.name)\(extra)"
+        }
+        return "via \(first.name)\(extra)"
+    }
+
+    private func originDetail(_ row: Row) -> String {
+        row.origins.map { origin in
+            let chain = origin.chain.joined(separator: " ← ")
+            return "\(origin.name) ×\(origin.count)" + (chain.isEmpty ? "" : "\n\(chain)")
+        }.joined(separator: "\n\n")
+    }
+
+
+}
+
+/// Quick toggles for the Workload tab. The full Settings tab still owns the
+/// licence, helper and startup; these are the switches that change what the
+/// workload table does, kept next to the data instead of below it.
+struct WorkloadSettingsPanel: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Workload settings")
+                    .font(Theme.label(13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Text("Thermal \(state.thermalLevel.rawValue.capitalized)")
+                    .font(Theme.label(9, weight: .semibold))
+                    .foregroundStyle(state.thermalLevel.isHot ? Theme.orange : Theme.teal)
+            }
+
+            toggle(
+                title: "Thermal guard",
+                detail: "At serious or critical thermal state, up to three background apps burning ≥8% CPU are slowed to Eco and restored when the Mac cools.",
+                isOn: Binding(
+                    get: { state.config.thermalGuard },
+                    set: { state.setThermalGuard($0) }
+                )
+            )
+
+            Divider().overlay(Theme.border)
+
+            toggle(
+                title: "Frost overlay on frozen apps",
+                detail: "A static ice layer and an Unlock pill over a frozen app's windows. No blur, no timers and no extra permissions.",
+                isOn: Binding(
+                    get: { state.config.frostOverlay },
+                    set: { state.setFrostOverlay($0) }
+                )
+            )
+
+            Divider().overlay(Theme.border)
+
+            toggle(
+                title: "Agent-native rules",
+                detail: "Show the Agent sessions section and per-session rules in Workload. Beta: manual Eco/Full only.",
+                isOn: Binding(
+                    get: { state.config.agentNativeRules },
+                    set: { state.setAgentNativeRules($0) }
+                )
+            )
+
+            Text("More in Settings: licence, helper, startup, Nuclear and window behaviour.")
+                .font(Theme.label(9))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .frame(width: 360)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private func toggle(
+        title: String,
+        detail: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(Theme.label(12, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Text(detail)
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.switch)
+        .tint(Theme.teal)
     }
 }

@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.5.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.5.1**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -32,7 +32,7 @@ required; the Command Line Tools are enough.
 - `Sources/MCACore/` — logic and system probes, no AppKit: session engine,
   helper client, rules, sampler, thermal, disk cleanup, config.
 - `Sources/MacClosedAwake/` — AppKit shell and SwiftUI tabs: Timer,
-  Workload (Processes / Core rules), Focus, Disk, Sleep blockers, Settings.
+  Workload (unified processes + core rules), Focus, Disk, Sleep blockers, Settings.
 - `Sources/mca-helper/` — compiled Swift socket daemon.
 
 The app is a normal foreground app (`LSUIElement = false`): launching opens the

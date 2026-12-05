@@ -25,6 +25,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
 struct DashboardView: View {
     @EnvironmentObject private var state: AppState
     @State private var tab: DashboardTab = DashboardView.initialTab
+    @State private var showWorkloadSettings = false
 
     /// The window's contentMinSize owns the real minimum; the view must only
     /// fill it. A view-level minHeight larger than the content area pushes the
@@ -120,11 +121,27 @@ struct DashboardView: View {
                     .font(Theme.label(11))
                     .foregroundStyle(Theme.muted)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if let banner = state.banner {
                 BannerView(text: banner.text, tone: banner.tone)
                     .frame(maxWidth: 320)
                     .onTapGesture { state.banner = nil }
+            }
+            if tab == .workload {
+                Button {
+                    showWorkloadSettings.toggle()
+                } label: {
+                    Label("Settings", systemImage: "slider.horizontal.3")
+                        .font(Theme.label(11, weight: .medium))
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+                .help("Workload settings")
+                .accessibilityLabel("Workload settings")
+                .popover(isPresented: $showWorkloadSettings, arrowEdge: .bottom) {
+                    WorkloadSettingsPanel()
+                        .environmentObject(state)
+                }
             }
         }
         .padding(.horizontal, 20)
