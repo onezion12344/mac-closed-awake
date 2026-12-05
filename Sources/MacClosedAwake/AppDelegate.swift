@@ -95,6 +95,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateStatusItem() }
             .store(in: &cancellables)
+        state.$frozenNames
+            .receive(on: RunLoop.main)
+            .sink { [weak self] names in
+                self?.updateDockBadge(names)
+                self?.updateStatusItem()
+            }
+            .store(in: &cancellables)
+    }
+
+    /// A frozen app cannot answer its own Dock icon, so the recovery entry
+    /// points live on our Dock icon: a count badge here and a right-click menu
+    /// listing every frozen app.
+    private func updateDockBadge(_ names: [String]) {
+        NSApp.dockTile.badgeLabel = names.isEmpty ? nil : "\(names.count)"
+        NSApp.dockTile.display()
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let names = state.frozenNames
+        guard !names.isEmpty else { return nil }
+
+        let menu = NSMenu()
+        let header = NSMenuItem(title: "Frozen apps", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for name in names {
+            let item = NSMenuItem(
+                title: "Unfreeze \(name)",
+                action: #selector(unfreezeFromDock(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = name
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let all = NSMenuItem(
+            title: "Unfreeze All",
+            action: #selector(unfreezeAllFromDock),
+            keyEquivalent: ""
+        )
+        all.target = self
+        menu.addItem(all)
+        return menu
+    }
+
+    @objc private func unfreezeFromDock(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        Task { [weak self] in await self?.state.thaw(name: name) }
+    }
+
+    @objc private func unfreezeAllFromDock() {
+        Task { [weak self] in await self?.state.thawAll() }
     }
 
     private func updateStatusItem() {
@@ -112,7 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.title = " " + Format.clock(snapshot.remaining)
         }
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        statusItem?.button?.toolTip = "MacClosedAwake — \(state.statusTitle)"
+        let frozen = state.frozenNames.isEmpty
+            ? ""
+            : " · \(state.frozenNames.count) frozen (right-click the Dock icon)"
+        statusItem?.button?.toolTip = "MacClosedAwake — \(state.statusTitle)\(frozen)"
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {

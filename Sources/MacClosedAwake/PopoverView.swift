@@ -43,6 +43,9 @@ struct PopoverView: View {
                     .onTapGesture { state.banner = nil }
             }
             controls
+            if !state.frozenNames.isEmpty {
+                frozenCard
+            }
             footer
         }
     }
@@ -118,6 +121,52 @@ struct PopoverView: View {
                     .foregroundStyle(Theme.muted)
             }
         }
+    }
+
+    private var frozenCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "snowflake")
+                    .foregroundStyle(Theme.teal)
+                Text("\(state.frozenNames.count) frozen")
+                    .font(Theme.label(12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button("Unfreeze All") {
+                    Task { await state.thawAll() }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            ForEach(state.frozenNames.prefix(4), id: \.self) { name in
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(Theme.label(11))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Unfreeze") {
+                        Task { await state.thaw(name: name) }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+            if state.frozenNames.count > 4 {
+                Text("+\(state.frozenNames.count - 4) more in Workload")
+                    .font(Theme.label(9))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text("Right-click the MacClosedAwake Dock icon for the same list.")
+                .font(Theme.label(9))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
     }
 
     private var footer: some View {
