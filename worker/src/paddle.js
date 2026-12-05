@@ -82,31 +82,33 @@ export function planForTransaction(transaction, env) {
 
 /** Paddle transaction objects carry `customer_id`, not the email. */
 export async function fetchPaddleCustomerEmail(env, customerId, customData) {
-  const supplied = customData && typeof customData.email === 'string' ? customData.email.trim() : '';
-  if (supplied && supplied.includes('@')) return supplied;
-
-  if (!customerId || !env.PADDLE_API_KEY) return null;
-
-  const base =
-    env.PADDLE_ENV === 'production'
-      ? 'https://api.paddle.com'
-      : 'https://sandbox-api.paddle.com';
-  const response = await fetch(
-    `${base}/customers/${encodeURIComponent(customerId)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${env.PADDLE_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
+  // Prefer the customer record Paddle verified. custom_data is client-supplied,
+  // so it is only a fallback for local tests without an API key.
+  if (customerId && env.PADDLE_API_KEY) {
+    const base =
+      env.PADDLE_ENV === 'production'
+        ? 'https://api.paddle.com'
+        : 'https://sandbox-api.paddle.com';
+    const response = await fetch(
+      `${base}/customers/${encodeURIComponent(customerId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${env.PADDLE_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Paddle customer API ${response.status}: ${text.slice(0, 200)}`);
     }
-  );
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Paddle customer API ${response.status}: ${text.slice(0, 200)}`);
+    const body = await response.json();
+    const email = body && body.data && body.data.email;
+    if (typeof email === 'string' && email.includes('@')) return email;
   }
-  const body = await response.json();
-  const email = body && body.data && body.data.email;
-  return typeof email === 'string' && email.includes('@') ? email : null;
+
+  const supplied = customData && typeof customData.email === 'string' ? customData.email.trim() : '';
+  return supplied && supplied.includes('@') ? supplied : null;
 }
 
 export function transactionId(transaction) {
