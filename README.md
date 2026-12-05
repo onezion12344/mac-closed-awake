@@ -272,8 +272,8 @@ curl 'https://<worker-domain>/verify?key=MCA-...'
 
 ```bash
 node scripts/generate-activation.js --init   # new Ed25519 key pair
-# paste the public key into license.js, worker/src/license.js and Licence.swift
-node scripts/sync-licence-key.js             # syncs license.js -> Licence.swift
+# paste the public key into license.js only
+node scripts/sync-licence-key.js             # copies it into worker/src/license.js and Licence.swift
 # set the private key with: cd worker && npx wrangler secret put MCA_PRIVATE_KEY
 ```
 
