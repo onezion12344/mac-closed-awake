@@ -14,7 +14,7 @@ export async function sendLicenseEmail(env, delivery) {
 
   if (provider === 'none') {
     console.log(
-      `[license] EMAIL_PROVIDER=none; license for ${delivery.to} (${delivery.plan}) was minted but not emailed`
+      `[license] EMAIL_PROVIDER=none; ${delivery.plan} license minted but not emailed`
     );
     return { provider: 'none', skipped: true };
   }
