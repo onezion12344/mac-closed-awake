@@ -112,14 +112,47 @@ private func agentStore(
     dir: URL,
     reader: AgentSessionReading,
     tree: ProcessTreeReading,
-    runner: TaskpolicyRunning
+    runner: TaskpolicyRunning,
+    intentsURL: URL? = nil
 ) -> AgentRulesStore {
     AgentRulesStore(
         rulesURL: dir.appendingPathComponent("agent-rules.json"),
+        intentsURL: intentsURL ?? dir.appendingPathComponent("agent-intents.json"),
         reader: reader,
         tree: tree,
         runner: runner
     )
+}
+
+private func writeAgentIntents(_ intents: [[String: Any]], to dir: URL) throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let data = try JSONSerialization.data(
+        withJSONObject: ["version": 1, "intents": intents]
+    )
+    try data.write(to: dir.appendingPathComponent("agent-intents.json"), options: .atomic)
+}
+
+private func agentIntentObject(
+    id: String,
+    mode: String,
+    project: String? = nil,
+    harness: String? = nil,
+    rootPid: Int? = nil,
+    maxConcurrent: Int? = nil,
+    ttlSeconds: Int = 600,
+    createdAt: Int64 = Int64(Date().timeIntervalSince1970)
+) -> [String: Any] {
+    var object: [String: Any] = [
+        "id": id,
+        "mode": mode,
+        "ttlSeconds": ttlSeconds,
+        "createdAt": createdAt,
+    ]
+    if let project { object["project"] = project }
+    if let harness { object["harness"] = harness }
+    if let rootPid { object["rootPid"] = rootPid }
+    if let maxConcurrent { object["maxConcurrent"] = maxConcurrent }
+    return object
 }
 
 // MARK: - Discovery
@@ -560,5 +593,282 @@ struct AgentRuleGatingTests {
         #expect(await store.set(target: .harness("unknown"), mode: .eco, isPro: true) == .invalid)
         #expect(await store.set(target: .harness(""), mode: .eco, isPro: true) == .invalid)
         #expect(await store.set(target: .session(""), mode: .eco, isPro: true) == .invalid)
+    }
+}
+
+// MARK: - Agent declarations
+
+@Suite("Agent intent declarations")
+struct AgentIntentDocumentTests {
+    @Test("Invalid, expired, targetless and auto declarations are dropped")
+    func parsing() throws {
+        let now = Int64(Date().timeIntervalSince1970)
+        let iso = ISO8601DateFormatter().string(
+            from: Date(timeIntervalSince1970: TimeInterval(now - 10))
+        )
+        let json: [String: Any] = [
+            "version": 1,
+            "intents": [
+                [
+                    "id": "keep",
+                    "mode": "eco",
+                    "project": "/repo/a/",
+                    "ttlSeconds": 600,
+                    "createdAt": now - 10,
+                    "maxConcurrent": 2,
+                ],
+                [
+                    "id": "expired",
+                    "mode": "full",
+                    "project": "/repo/b",
+                    "ttlSeconds": 60,
+                    "createdAt": now - 120,
+                ],
+                [
+                    "id": "auto",
+                    "mode": "auto",
+                    "project": "/repo/c",
+                    "ttlSeconds": 600,
+                    "createdAt": now - 10,
+                ],
+                [
+                    "id": "no-target",
+                    "mode": "eco",
+                    "ttlSeconds": 600,
+                    "createdAt": now - 10,
+                ],
+                [
+                    "id": "bad-harness",
+                    "mode": "eco",
+                    "harness": "nope",
+                    "ttlSeconds": 600,
+                    "createdAt": now - 10,
+                ],
+                [
+                    "id": "iso",
+                    "mode": "full",
+                    "harness": "claude",
+                    "ttlSeconds": 600,
+                    "createdAt": iso,
+                ],
+                // Duplicate id: the last one wins, as the writer replaces by id.
+                [
+                    "id": "keep",
+                    "mode": "full",
+                    "project": "/repo/d",
+                    "ttlSeconds": 600,
+                    "createdAt": now - 5,
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let intents = AgentIntentDocument.decode(data, now: now)
+        #expect(intents.count == 2)
+
+        let keep = intents.first { $0.id == "keep" }
+        #expect(keep?.mode == .full)
+        #expect(keep?.project == "/repo/d")
+        #expect(keep?.maxConcurrent == nil)
+
+        let isoIntent = intents.first { $0.id == "iso" }
+        #expect(isoIntent?.mode == .full)
+        #expect(isoIntent?.harness == "claude")
+        #expect(isoIntent?.project == nil)
+    }
+
+    @Test("A declaration applies, a manual rule wins, and clearing it reveals the declaration")
+    @MainActor
+    func manualRuleWins() async throws {
+        let dir = agentTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let session = agentSession(rootPid: 100, projectPath: "/repo/a", startedAt: start)
+        let runner = AgentRecordingRunner()
+        let store = agentStore(
+            dir: dir,
+            reader: AgentFakeReader([session]),
+            tree: AgentFakeTree([100: [100, 101]]),
+            runner: runner
+        )
+        try writeAgentIntents([
+            agentIntentObject(
+                id: "claude-a",
+                mode: "eco",
+                project: "/repo/a",
+                maxConcurrent: 2
+            ),
+        ], to: dir)
+
+        await store.tick(isPro: true)
+        #expect(runner.modes(for: 100) == [.eco])
+        #expect(runner.modes(for: 101) == [.eco])
+        var state = store.state(isPro: true)
+        var row = state.sessions.first { $0.session.rootPid == 100 }
+        #expect(row?.match == nil)
+        #expect(row?.declaration?.id == "claude-a")
+        #expect(row?.declaration?.maxConcurrent == 2)
+        #expect(row?.effectiveMode == .eco)
+
+        // The owner's explicit rule wins over the agent's declaration.
+        #expect(await store.set(target: .project("/repo/a"), mode: .full, isPro: true) == .ok(.full))
+        #expect(runner.modes(for: 100).last == .full)
+        state = store.state(isPro: true)
+        row = state.sessions.first { $0.session.rootPid == 100 }
+        #expect(row?.match == AgentRuleMatch(target: .project("/repo/a"), mode: .full))
+        #expect(row?.declaration?.mode == .eco)
+        #expect(row?.effectiveMode == .full)
+
+        // Removing the manual rule reveals the still-live declaration.
+        #expect(await store.remove(target: .project("/repo/a")))
+        #expect(runner.modes(for: 100).last == .eco)
+        state = store.state(isPro: true)
+        row = state.sessions.first { $0.session.rootPid == 100 }
+        #expect(row?.match == nil)
+        #expect(row?.effectiveMode == .eco)
+    }
+
+    @Test("Root pid beats project, project beats harness; manual rules stay per-session")
+    @MainActor
+    func declarationPrecedence() async throws {
+        let dir = agentTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let exact = agentSession(rootPid: 100, projectPath: "/repo/a", startedAt: start)
+        let sub = agentSession(rootPid: 200, projectPath: "/repo/a/sub", startedAt: start)
+        let other = agentSession(rootPid: 300, projectPath: "/repo/b", startedAt: start)
+        let runner = AgentRecordingRunner()
+        let store = agentStore(
+            dir: dir,
+            reader: AgentFakeReader([exact, sub, other]),
+            tree: AgentFakeTree([
+                100: [100],
+                200: [200],
+                300: [300],
+            ]),
+            runner: runner
+        )
+        let now = Int64(Date().timeIntervalSince1970)
+        try writeAgentIntents([
+            agentIntentObject(
+                id: "harness",
+                mode: "full",
+                harness: "claude",
+                createdAt: now - 30
+            ),
+            agentIntentObject(
+                id: "project",
+                mode: "eco",
+                project: "/repo/a",
+                createdAt: now - 20
+            ),
+            agentIntentObject(
+                id: "pid",
+                mode: "full",
+                rootPid: 100,
+                createdAt: now - 10
+            ),
+        ], to: dir)
+
+        await store.tick(isPro: true)
+        let state = store.state(isPro: true)
+        #expect(
+            state.sessions.first { $0.session.rootPid == 100 }?.declaration?.id == "pid"
+        )
+        #expect(
+            state.sessions.first { $0.session.rootPid == 200 }?.declaration?.id == "project"
+        )
+        #expect(
+            state.sessions.first { $0.session.rootPid == 300 }?.declaration?.id == "harness"
+        )
+        #expect(runner.modes(for: 100) == [.full])
+        #expect(runner.modes(for: 200) == [.eco])
+        #expect(runner.modes(for: 300) == [.full])
+    }
+
+    @Test("An expired declaration is ignored and a removed one promotes its pids")
+    @MainActor
+    func expiryAndRemoval() async throws {
+        let dir = agentTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let session = agentSession(rootPid: 100, projectPath: "/repo/a", startedAt: start)
+        let runner = AgentRecordingRunner()
+        let store = agentStore(
+            dir: dir,
+            reader: AgentFakeReader([session]),
+            tree: AgentFakeTree([100: [100, 101]]),
+            runner: runner
+        )
+        let now = Int64(Date().timeIntervalSince1970)
+
+        // A declaration that was already expired when the app read it.
+        try writeAgentIntents([
+            agentIntentObject(
+                id: "old",
+                mode: "eco",
+                project: "/repo/a",
+                ttlSeconds: 60,
+                createdAt: now - 120
+            ),
+        ], to: dir)
+        await store.tick(isPro: true)
+        #expect(store.state(isPro: true).sessions.first?.declaration == nil)
+        #expect(runner.calls.isEmpty)
+
+        // A live declaration applies, then replacing the file with an expired
+        // one restores the pids.
+        try writeAgentIntents([
+            agentIntentObject(
+                id: "live",
+                mode: "eco",
+                project: "/repo/a",
+                ttlSeconds: 600,
+                createdAt: now
+            ),
+        ], to: dir)
+        await store.tick(isPro: true)
+        #expect(runner.modes(for: 101) == [.eco])
+
+        try writeAgentIntents([
+            agentIntentObject(
+                id: "live",
+                mode: "eco",
+                project: "/repo/a",
+                ttlSeconds: 60,
+                createdAt: now - 120
+            ),
+        ], to: dir)
+        await store.tick(isPro: true)
+        #expect(runner.modes(for: 100).last == .full)
+        #expect(runner.modes(for: 101).last == .full)
+        #expect(store.controlled.isEmpty)
+        #expect(store.state(isPro: true).sessions.first?.declaration == nil)
+    }
+
+    @Test("Declarations are ignored for Free users and can be shown locked")
+    @MainActor
+    func proGating() async throws {
+        let dir = agentTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let session = agentSession(rootPid: 100, projectPath: "/repo/a", startedAt: start)
+        let runner = AgentRecordingRunner()
+        let store = agentStore(
+            dir: dir,
+            reader: AgentFakeReader([session]),
+            tree: AgentFakeTree([100: [100]]),
+            runner: runner
+        )
+        try writeAgentIntents([
+            agentIntentObject(id: "free-blocked", mode: "eco", project: "/repo/a"),
+        ], to: dir)
+
+        await store.tick(isPro: false)
+        #expect(runner.calls.isEmpty)
+        #expect(store.state(isPro: false).sessions.first?.declaration == nil)
+
+        await store.tick(isPro: true)
+        #expect(runner.modes(for: 100) == [.eco])
+        #expect(store.state(isPro: true).sessions.first?.declaration?.id == "free-blocked")
     }
 }

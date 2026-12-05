@@ -3,9 +3,10 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.13.0**, macOS 14+, 207 tests / 37 suites.
+**Current:** Native 2.0, version **2.14.0**, macOS 14+, 221 tests / 39 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
-**Status:** shipping; live Stripe links and the fixed Codex film are live. Remaining: a real-card smoke test and agent-native live-path verification.
+**Status:** shipping; live Stripe links, the fixed Codex film, and agent-declared
+workload budgets are live. Remaining: a real-card smoke test.
 
 Electron 1.12 is frozen at tag `electron-1.12.0`. Its source remains at the repo
 root for reference (`main.js`, `index.html`, `license.js`, `package.json`) and is
@@ -52,7 +53,9 @@ Other interfaces:
 | `Sources/MCACore/Config.swift` | `config.json` schema, unknown-key preservation, trial |
 | `Sources/MCACore/Trial.swift` | three-calendar-month Pro trial math |
 | `Sources/MCACore/AgentDiscovery.swift` | agent harness/session/cwd discovery (core) |
-| `Sources/MCACore/AgentRules.swift` | session/project/harness rules (core) |
+| `Sources/MCACore/AgentIntents.swift` | agent-declared budgets: schema, defensive load, TTL |
+| `Sources/MCACore/AgentRules.swift` | session/project/harness rules + declaration matching |
+| `mcp/server.ts` | sleep tools + `mca_declare_workload` / `mca_clear_workload` / `mca_list_workloads` |
 | `Sources/MacClosedAwake/AppState.swift` | observable façade, timers, quit restore |
 | `Sources/MacClosedAwake/WorkloadTab.swift` | unified process + core-rule table (memory, CPU, Eco/Full/Auto, freeze/kill) |
 | `Sources/MacClosedAwake/SettingsTab.swift` | licence, trial, helper, toggles |
@@ -73,7 +76,7 @@ Other interfaces:
 ## Run, test, build, package
 
 ```bash
-./scripts/test.sh          # 189 tests / 36 suites
+./scripts/test.sh          # 221 tests / 39 suites
 ./scripts/build-app.sh     # build/MacClosedAwake.app
 ./scripts/package-dmg.sh   # build/MacClosedAwake-<version>.dmg
 ./scripts/install-dev.sh   # ~/Applications/MacClosedAwake Dev.app
@@ -92,18 +95,22 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.13.0`** with the native DMG (challenge-free Hide mode + clear Vault data explanation); `releases/latest` now resolves to it.
+- **GitHub release `v2.14.0`** with the native DMG (agent-declared workload
+  budgets + the Scheduler Flow design note); `releases/latest` resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
 - Three-month Pro trial: `trialStartedAt` in `config.json`; AppState treats an
   active trial as Pro for rules/Auto/the five-app limit; Settings shows days.
-- Agent-native rules (beta): `AgentDiscovery`/`AgentRules` plus a Settings
-  toggle and Core “Agent sessions” section. Session/project/harness, manual
-  Eco/Full; project/harness persisted to `agent-rules.json`. 11 unit tests.
-  Auto/MCP are follow-ups; the live libproc cwd/process-table path is not yet
-  exercised against a real harness session.
-- 189 tests / 36 suites pass; release app builds.
+- Agent-native rules: `AgentDiscovery`/`AgentRules`/`AgentIntents`, a Settings
+  toggle and the Workload “Agent sessions” section. Session/project/harness
+  manual Eco/Full; project/harness persisted to `agent-rules.json`.
+  Agents declare Eco/Full with `mca_declare_workload`; the intent file is
+  `agent-intents.json`, TTL-bounded, and a manual rule wins. The live libproc
+  path was verified against a real `claude`-named process: Eco showed priority
+  4 and the UI showed DECLARED / max 2 workers; clearing restored priority 31.
+  Auto for agent sessions and a hard `maxConcurrent` cap are follow-ups.
+- 221 tests / 39 suites pass; release app builds.
 
 ---
 
@@ -115,9 +122,11 @@ with a 15 s artifact-settle delay.
    check the worker success page.
 2. **Final film label — fixed and live.** The 41 s frame reads “Codex”; the
    live film is SHA `34ba43d0…` (13,526,914 bytes). The poster at 15.5 s is unchanged.
-3. **Verify agent-native live path.** The UI is wired and builds, but the
-   libproc cwd/process-table reader has only been unit-tested with fakes.
-   Exercise it against real `claude`/`codex` sessions, then remove the beta tag.
+3. **Agent-native live path — verified 2026-12-06.** A real `claude`-named
+   process in `/tmp/mca-agent-project` was discovered; an Eco declaration
+   applied priority 4 and the Workload row showed DECLARED / max 2 workers /
+   time left. Clearing it restored priority 31. The remaining P2 is Auto and a
+   hard cap, not the live path.
 
 ## P1 — should follow
 
@@ -129,8 +138,10 @@ with a 15 s artifact-settle delay.
 
 ## P2 — nice to have
 
-- Agent-native Auto (frontmost session Full/background Eco), MCP `mca_agent_rule`.
+- Agent-native Auto (frontmost session Full/background Eco).
 - Per-subagent control; session-level CPU/memory display.
+- Linux `agent-run` wrapper from `docs/LINUX-SCHEDULER.md`; `maxConcurrent` is
+  hard there via cgroups/flock, advisory on macOS.
 - Refund/revocation runbook for Stripe.
 
 ---
@@ -140,8 +151,11 @@ with a 15 s artifact-settle delay.
 - **Eco is a QoS bias, not a core pin.** `taskpolicy -b` sets background QoS;
   macOS has no cpuset. Full restores the OS default.
 - **Freeze does not free RAM.** SIGSTOP zeroes CPU; pages are reclaimed later.
-- **Core is bundle-keyed.** Bare binaries (`claude.exe`, `node`, `python3.13`)
-  appear in Workload → Processes but not in Core rules until the agent-native UI lands.
+- **Bundle rules are bundle-keyed.** Bare binaries (`claude.exe`, `node`,
+  `python3.13`) have no bundle rule; they appear as agent sessions or inherit
+  the rule of the app that launched them.
+- **Agent declarations are advisory.** `mode` is enforced as a QoS bias;
+  `maxConcurrent` is shown but not enforced on macOS.
 - **Sleep assertions are read-only.** They belong to the process that took them.
 - **The DMG is arm64 only.**
 - **Nuclear was not exercised end to end**; its command construction/order are
@@ -162,7 +176,8 @@ with a 15 s artifact-settle delay.
 ├── frozen.json
 ├── focus-shield.json
 ├── vault/ + vault-manifest.json
-└── agent-rules.json     # when the agent-native UI ships
+├── agent-rules.json     # manual project/harness rules
+└── agent-intents.json   # agent-declared budgets, TTL-bounded
 ```
 
 `MCA_CONFIG_DIR` redirects all of them. The dev bundle shares the live data path

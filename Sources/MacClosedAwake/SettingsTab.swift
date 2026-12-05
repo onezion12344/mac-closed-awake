@@ -217,7 +217,7 @@ struct SettingsTab: View {
     private var agentRulesCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(text: "Agent-native rules (beta)")
+                SectionTitle(text: "Agent-native rules")
                 Toggle(isOn: Binding(
                     get: { state.config.agentNativeRules },
                     set: { state.setAgentNativeRules($0) }
@@ -226,7 +226,7 @@ struct SettingsTab: View {
                         Text("Control Claude Code, Codex and OpenCode sessions")
                             .font(Theme.label(12, weight: .medium))
                             .foregroundStyle(Theme.text)
-                        Text("Adds an Agent sessions section to Core. A rule targets one session, a project folder, or a whole harness. Beta: manual Eco/Full only.")
+                        Text("Adds an Agent sessions section to Workload. A rule targets one session, a project folder, or a whole harness. Agents can declare their own Eco/Full budget with mca_declare_workload.")
                             .font(Theme.label(10))
                             .foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)

@@ -78,6 +78,24 @@ Full, background → Eco. Manual rules are free for five apps.
 macOS has no cpuset, so Eco is a scheduler bias, not a hard pin. Full means "not demoted",
 not "pinned to P-cores".
 
+### Agent-declared budgets
+
+Workload also lists Claude Code, Codex and OpenCode sessions. A rule can target
+one session, a project folder, or a whole harness — and an agent can declare its
+own budget before it fans out:
+
+```json
+{"mode":"eco","project":"/path/to/repo","max_concurrent":2,"ttl_seconds":3600}
+```
+
+Use `mca_declare_workload` / `mca_clear_workload` / `mca_list_workloads` from
+the MCP server. The declaration is written atomically to `agent-intents.json`
+and read on the 2 s agent tick. A manual rule always wins; an expired declaration
+restores its pids. `maxConcurrent` is advisory — macOS has no per-process CPU
+quota — so the row shows what the agent promised but never kills a worker.
+There is no beta label now that the agent side exists; Auto for agent sessions
+is the remaining follow-up.
+
 ## Workload, explained
 
 The Workload table is dense on purpose; here is what every control means.

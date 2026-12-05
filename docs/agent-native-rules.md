@@ -1,5 +1,11 @@
 # Agent-native rules — why `claude.exe` is visible but not schedulable, and the optional fix
 
+> **Shipped in 2.14.0.** Session/project/harness rules and agent-declared
+> Eco/Full budgets are live. A manual rule wins over a declaration; Auto for
+> agent sessions is still a follow-up. The implementation contract is in
+> `docs/WORKLOAD-FLOW.md`; the Linux reuse plan is in
+> `docs/LINUX-SCHEDULER.md`.
+
 ## The symptom
 
 Memory & Heat shows `claude.exe` as a binary row with 19 processes, 11.4 GB and
@@ -81,8 +87,8 @@ Session rules are in memory only; a session id is not stable across a resume.
 
 ### UI
 
-- Settings → **Agent-native rules (beta)** toggle.
-- When on, Core shows an "Agent sessions" section above the app table:
+- Settings → **Agent-native rules** toggle.
+- When on, Workload shows an "Agent sessions" section below the app table:
   harness icon, project name, short session id, pid count, live core, mode
   picker, and a scope menu (Session / Project / Harness).
 - When off, the Core tab is exactly what it is today.
@@ -91,15 +97,24 @@ Session rules are in memory only; a session id is not stable across a resume.
 
 ### MCP
 
-Expose the same target model to agents:
+The shipped tools are:
 
 ```
-mca_agent_rule { target: "project" | "harness" | "session", value, mode }
+mca_declare_workload { mode: "eco" | "full", project?, harness?, root_pid?,
+                       max_concurrent?, ttl_seconds?, reason?, id? }
+mca_clear_workload   { id }
+mca_list_workloads
 ```
 
-This is what makes the feature genuinely agent-native: a harness can declare
-"this project is background work" before it starts, instead of a human clicking
-a row.
+They write `agent-intents.json` atomically; the app reads it on the 2 s tick.
+Matching is root pid > project > harness, and a manual rule always wins. This
+is what makes the feature genuinely agent-native: a harness can declare "this
+project is background work" before it starts, instead of a human clicking a
+row.
+
+`maxConcurrent` is advisory. It is displayed, not enforced; macOS has no
+per-process CPU quota. A hard cap would be a separate opt-in that freezes or
+kills over-budget children.
 
 ## Non-goals
 

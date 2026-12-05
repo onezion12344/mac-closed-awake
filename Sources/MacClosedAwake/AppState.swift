@@ -638,7 +638,7 @@ final class AppState: ObservableObject {
             }
             return
         }
-        await agentRules.tick()
+        await agentRules.tick(isPro: isPro)
         let next = agentRules.state(isPro: isPro)
         if next != agentRulesState { agentRulesState = next }
     }
@@ -721,7 +721,7 @@ final class AppState: ObservableObject {
         guard !busy.contains("agentRules") else { return }
         busy.insert("agentRules")
         defer { busy.remove("agentRules") }
-        if !(await agentRules.remove(target: target)) {
+        if !(await agentRules.remove(target: target, isPro: isPro)) {
             banner = Banner(
                 text: agentRules.lastError ?? "Could not remove that agent rule.",
                 tone: .error

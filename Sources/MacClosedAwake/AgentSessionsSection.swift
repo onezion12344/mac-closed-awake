@@ -19,18 +19,23 @@ struct AgentSessionsSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     SectionTitle(text: "Agent sessions")
-                    Text("BETA")
+                    Text("LIVE")
                         .font(Theme.label(8, weight: .bold))
-                        .foregroundStyle(Theme.gold)
+                        .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Theme.gold.opacity(0.12))
+                        .background(Theme.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     Spacer(minLength: 0)
                 }
 
+                Text("A rule here targets one session, a project folder, or a whole harness. A harness can also declare its own budget with mca_declare_workload. Eco and Full are scheduler biases — macOS has no per-process CPU quota.")
+                    .font(Theme.label(10))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 if rows.isEmpty {
-                    Text("No agent sessions detected.")
+                    Text("No agent sessions detected. Start Claude Code, Codex or OpenCode, or ask an agent to declare a budget.")
                         .font(Theme.label(12))
                         .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity)
@@ -61,6 +66,15 @@ struct AgentSessionsSection: View {
                             .font(Theme.label(8, weight: .bold))
                             .foregroundStyle(match.mode == .eco ? Theme.teal : Theme.gold)
                     }
+                    if row.declaration != nil {
+                        Text("DECLARED")
+                            .font(Theme.label(8, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Theme.gold.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
                 Text(
                     "\(session.projectName) · pid \(session.rootPid) · "
@@ -70,6 +84,13 @@ struct AgentSessionsSection: View {
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                if let declaration = row.declaration {
+                    Text(declarationLine(declaration, hasManualRule: row.match != nil))
+                        .font(Theme.label(9))
+                        .foregroundStyle(Theme.gold.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -87,6 +108,28 @@ struct AgentSessionsSection: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func declarationLine(_ intent: AgentIntent, hasManualRule: Bool) -> String {
+        var text = "Agent declared \(intent.mode.rawValue)"
+        if let maxConcurrent = intent.maxConcurrent {
+            text += " · max \(maxConcurrent) workers"
+        }
+        text += " · \(remainingLabel(intent.remainingSeconds()))"
+        if hasManualRule {
+            text += " · your rule wins"
+        }
+        return text
+    }
+
+    private func remainingLabel(_ seconds: Int) -> String {
+        if seconds >= 3600 {
+            return "\(seconds / 3600)h left"
+        }
+        if seconds >= 60 {
+            return "\(seconds / 60)m left"
+        }
+        return "\(max(0, seconds))s left"
     }
 
     private func modeButtons(_ row: AgentRulesState.SessionRow) -> some View {

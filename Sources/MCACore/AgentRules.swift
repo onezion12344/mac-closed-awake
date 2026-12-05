@@ -141,13 +141,27 @@ public struct AgentRuleMatch: Equatable, Sendable {
 public struct AgentRulesState: Equatable, Sendable {
     public struct SessionRow: Identifiable, Equatable, Sendable {
         public let session: AgentSession
+        /// A rule the owner set in the app. It wins over a declaration.
         public let match: AgentRuleMatch?
+        /// A budget the harness declared through the MCP server. It is shown
+        /// even when a manual rule wins, so the row never hides who asked for
+        /// what.
+        public let declaration: AgentIntent?
 
         public var id: String { session.id }
 
-        public init(session: AgentSession, match: AgentRuleMatch?) {
+        /// What the store is actually applying: the owner's rule first, then
+        /// the agent's declaration.
+        public var effectiveMode: RuleMode? { match?.mode ?? declaration?.mode }
+
+        public init(
+            session: AgentSession,
+            match: AgentRuleMatch?,
+            declaration: AgentIntent? = nil
+        ) {
             self.session = session
             self.match = match
+            self.declaration = declaration
         }
     }
 
@@ -171,22 +185,30 @@ public struct AgentRulesState: Equatable, Sendable {
 /// the session, its project cwd, or its harness instead, and applies the same
 /// `taskpolicy` Eco/Full calls the app rules use.
 ///
-/// Scope: manual Eco/Full only. Auto needs a frontmost-window notion and is a
-/// follow-up slice; `set` rejects it rather than coercing it. The whole
-/// section is Pro-gated, matching the design doc — Free users see the session
-/// rows but every picker is locked.
+/// Scope: manual Eco/Full plus agent-declared Eco/Full budgets read from
+/// `agent-intents.json`. A manual rule always outranks a declaration. Auto
+/// needs a frontmost-window notion and is a follow-up slice; `set` rejects it
+/// rather than coercing it. The whole section is Pro-gated — Free users see
+/// the session rows but every picker is locked and declarations are ignored.
 @MainActor
 public final class AgentRulesStore {
     nonisolated public static let defaultRulesURL = AppConfig.defaultStoreURL()
         .deletingLastPathComponent()
         .appendingPathComponent("agent-rules.json")
 
+    nonisolated public static let defaultIntentsURL = AppConfig.defaultStoreURL()
+        .deletingLastPathComponent()
+        .appendingPathComponent("agent-intents.json")
+
     public let rulesURL: URL
+    public let intentsURL: URL
 
     /// Project/harness rules, loaded from disk.
     public private(set) var document: AgentRuleDocument
     /// Session rules, keyed by session id. Memory only, by design.
     public private(set) var sessionRules: [String: AgentRule] = [:]
+    /// Agent-declared budgets, refreshed on each tick and filtered by TTL.
+    public private(set) var intents: [AgentIntent] = []
     /// The last discovery result, so `state` is cheap to call from a view.
     public private(set) var sessions: [AgentSession] = []
     /// Session id -> the pid set this store currently holds at a mode.
@@ -215,11 +237,13 @@ public final class AgentRulesStore {
 
     public init(
         rulesURL: URL = AgentRulesStore.defaultRulesURL,
+        intentsURL: URL = AgentRulesStore.defaultIntentsURL,
         reader: AgentSessionReading = LibprocAgentSessionReader(),
         tree: ProcessTreeReading = LibprocProcessTree(),
         runner: TaskpolicyRunning = TaskpolicyRunner()
     ) {
         self.rulesURL = rulesURL
+        self.intentsURL = intentsURL
         self.reader = reader
         self.tree = tree
         self.runner = runner
@@ -261,10 +285,43 @@ public final class AgentRulesStore {
         return nil
     }
 
+    /// Precedence for agent declarations: exact root pid > longest matching
+    /// project > harness. A later declaration wins a tie. This is separate
+    /// from `match(for:)` because a manual rule always outranks a declaration;
+    /// the store still returns the declaration so the row can show both.
+    public func declaration(for session: AgentSession) -> AgentIntent? {
+        if let byPid = intents
+            .filter({ $0.rootPid == session.rootPid })
+            .max(by: { $0.createdAt < $1.createdAt }) {
+            return byPid
+        }
+
+        let projects = intents.filter {
+            guard let project = $0.project else { return false }
+            return AgentProjectPath.matches(rule: project, path: session.projectPath)
+        }
+        if let byProject = projects.max(by: { lhs, rhs in
+            if lhs.project?.count != rhs.project?.count {
+                return (lhs.project?.count ?? 0) < (rhs.project?.count ?? 0)
+            }
+            return lhs.createdAt < rhs.createdAt
+        }) {
+            return byProject
+        }
+
+        return intents
+            .filter { $0.harness == session.harness.rawValue }
+            .max(by: { $0.createdAt < $1.createdAt })
+    }
+
     public func state(isPro: Bool) -> AgentRulesState {
         AgentRulesState(
-            sessions: sessions.map {
-                AgentRulesState.SessionRow(session: $0, match: match(for: $0))
+            sessions: sessions.map { session in
+                AgentRulesState.SessionRow(
+                    session: session,
+                    match: match(for: session),
+                    declaration: isPro ? declaration(for: session) : nil
+                )
             },
             rules: rules,
             isPro: isPro
@@ -324,14 +381,14 @@ public final class AgentRulesStore {
             }
         }
 
-        await tick()
+        await tick(isPro: isPro)
         return .ok(mode)
     }
 
     /// Removes a rule and promotes whatever pids it was holding on the next
     /// tick. A missing rule is a no-op success.
     @discardableResult
-    public func remove(target: AgentRuleTarget) async -> Bool {
+    public func remove(target: AgentRuleTarget, isPro: Bool = true) async -> Bool {
         switch target {
         case .session(let id):
             guard sessionRules.removeValue(forKey: id) != nil else { return true }
@@ -344,7 +401,7 @@ public final class AgentRulesStore {
             guard !name.isEmpty else { return true }
             guard removePersisted(target: "harness", value: name) else { return false }
         }
-        await tick()
+        await tick(isPro: isPro)
         return true
     }
 
@@ -356,10 +413,15 @@ public final class AgentRulesStore {
     /// them on the default QoS forever. Pids no longer covered by any rule —
     /// a removed rule, an exited session, a child that was reaped — are
     /// promoted back to Full.
-    public func tick() async {
+    public func tick(isPro: Bool = true) async {
         guard !ticking else { return }
         ticking = true
         defer { ticking = false }
+
+        // The intent file is tiny and written by another process, so read it
+        // on every tick. A malformed or missing file simply produces no
+        // declarations; the manual rule path is unaffected.
+        intents = AgentIntentDocument.load(from: intentsURL)
 
         // Discovery walks the whole process table; keep it off the main
         // thread the same way TaskpolicyRunner keeps its spawns off it.
@@ -369,10 +431,20 @@ public final class AgentRulesStore {
         }.value
         sessions = discovered
 
-        var targets: [String: (session: AgentSession, match: AgentRuleMatch)] = [:]
+        // A manual rule always outranks an agent declaration. When no manual
+        // rule exists, the declaration supplies the mode; the session id is
+        // used as the controlled target because a declaration is not a
+        // persisted `AgentRuleTarget`.
+        var targets: [String: (session: AgentSession, mode: RuleMode, target: AgentRuleTarget)] = [:]
         for session in discovered {
-            guard let match = match(for: session) else { continue }
-            targets[session.id] = (session, match)
+            let manual = match(for: session)
+            let declared = isPro ? declaration(for: session) : nil
+            guard let mode = manual?.mode ?? declared?.mode else { continue }
+            targets[session.id] = (
+                session,
+                mode,
+                manual?.target ?? .session(session.id)
+            )
         }
 
         var nextControlled: [String: Controlled] = [:]
@@ -382,12 +454,12 @@ public final class AgentRulesStore {
             nextControlled[id] = Controlled(
                 pids: pids,
                 root: target.session.rootPid,
-                mode: target.match.mode,
-                target: target.match.target
+                mode: target.mode,
+                target: target.target
             )
-            for pid in pids.sorted() where lastApplied[pid] != target.match.mode {
-                if await runner.apply(target.match.mode, to: pid) {
-                    lastApplied[pid] = target.match.mode
+            for pid in pids.sorted() where lastApplied[pid] != target.mode {
+                if await runner.apply(target.mode, to: pid) {
+                    lastApplied[pid] = target.mode
                 }
             }
         }

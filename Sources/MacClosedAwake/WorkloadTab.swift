@@ -954,7 +954,7 @@ struct WorkloadSettingsPanel: View {
 
             toggle(
                 title: "Agent-native rules",
-                detail: "Show the Agent sessions section and per-session rules in Workload. Beta: manual Eco/Full only.",
+                detail: "Show the Agent sessions section and per-session rules in Workload. Manual or agent-declared Eco/Full.",
                 isOn: Binding(
                     get: { state.config.agentNativeRules },
                     set: { state.setAgentNativeRules($0) }

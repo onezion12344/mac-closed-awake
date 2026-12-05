@@ -2,8 +2,15 @@
 import { createInterface } from "node:readline/promises";
 import { spawn } from "node:child_process";
 import net from "node:net";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 const SOCKET = "/tmp/com.mca.helper.sock";
+const SUPPORT_DIR = process.env.MCA_CONFIG_DIR?.trim()
+  || path.join(homedir(), "Library", "Application Support", "mac-closed-awake");
+const INTENTS_FILE = path.join(SUPPORT_DIR, "agent-intents.json");
 
 const TOOLS = [
   {
@@ -21,7 +28,232 @@ const TOOLS = [
     description: "Check current disablesleep state and any running background restore timers.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "mca_declare_workload",
+    description: "Declare an advisory resource budget for an agent session tree. MacClosedAwake applies Eco or Full via taskpolicy on its next tick. Target at least one of project, harness or root_pid. max_concurrent is advisory: macOS has no per-process CPU quota. The declaration expires after ttl_seconds.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["eco", "full"], description: "eco = background QoS bias; full = normal QoS." },
+        project: { type: "string", description: "Absolute project path. Matches that folder and its subfolders." },
+        harness: { type: "string", enum: ["claude", "codex", "opencode"], description: "Match every session of this harness." },
+        root_pid: { type: "number", description: "Match one exact agent root process. Most specific target." },
+        max_concurrent: { type: "number", description: "Advisory worker count, 1-64. The harness must self-limit; the app only displays it." },
+        ttl_seconds: { type: "number", description: "Lifetime in seconds, 60-604800. Default 3600." },
+        reason: { type: "string", description: "Short human-readable reason." },
+        id: { type: "string", description: "Stable declaration id. Omit to generate one." },
+      },
+      required: ["mode"],
+    },
+  },
+  {
+    name: "mca_clear_workload",
+    description: "Remove an agent workload declaration by id. The app restores any pids it was holding on its next tick.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "Declaration id returned by mca_declare_workload." } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "mca_list_workloads",
+    description: "List active agent workload declarations, their targets, modes and remaining lifetimes.",
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
+
+type Intent = {
+  id: string;
+  harness?: string;
+  project?: string;
+  rootPid?: number;
+  mode: "eco" | "full";
+  maxConcurrent?: number;
+  ttlSeconds: number;
+  reason?: string;
+  createdAt: number;
+};
+
+function epoch(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.floor(value > 10_000_000_000 ? value / 1000 : value);
+  }
+  if (typeof value === "string") {
+    if (/^\d+$/.test(value)) return epoch(Number(value));
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+  }
+  return null;
+}
+
+function readIntents(now = Math.floor(Date.now() / 1000)): Intent[] {
+  try {
+    const parsed = JSON.parse(readFileSync(INTENTS_FILE, "utf8"));
+    const raw = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.intents)
+        ? parsed.intents
+        : [];
+    const byId = new Map<string, Intent>();
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const id = typeof item.id === "string" ? item.id.trim().slice(0, 80) : "";
+      if (!id) continue;
+      if (item.mode !== "eco" && item.mode !== "full") continue;
+      const ttl = Number(item.ttlSeconds);
+      if (!Number.isFinite(ttl) || ttl < 60 || ttl > 604_800) continue;
+      const createdAt = epoch(item.createdAt);
+      if (createdAt === null || createdAt + ttl <= now) continue;
+
+      const intent: Intent = {
+        id,
+        mode: item.mode,
+        ttlSeconds: Math.floor(ttl),
+        createdAt,
+      };
+      if (typeof item.harness === "string") {
+        const harness = item.harness.toLowerCase();
+        if (["claude", "codex", "opencode"].includes(harness)) intent.harness = harness;
+      }
+      if (typeof item.project === "string" && item.project.trim()) {
+        intent.project = item.project.trim();
+      }
+      if (Number.isInteger(item.rootPid) && item.rootPid > 1) {
+        intent.rootPid = item.rootPid;
+      }
+      if (!intent.harness && !intent.project && intent.rootPid === undefined) continue;
+      if (Number.isInteger(item.maxConcurrent) && item.maxConcurrent > 0) {
+        intent.maxConcurrent = Math.min(item.maxConcurrent, 64);
+      }
+      if (typeof item.reason === "string") intent.reason = item.reason.slice(0, 200);
+      byId.set(id, intent);
+    }
+    return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
+  } catch {
+    return [];
+  }
+}
+
+function writeIntents(intents: Intent[]): void {
+  mkdirSync(SUPPORT_DIR, { recursive: true, mode: 0o700 });
+  const payload = JSON.stringify({ version: 1, intents }, null, 2) + "\n";
+  const temporary = `${INTENTS_FILE}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temporary, payload, { mode: 0o600 });
+  renameSync(temporary, INTENTS_FILE);
+  chmodSync(INTENTS_FILE, 0o600);
+}
+
+function targetText(intent: Intent): string {
+  const parts: string[] = [];
+  if (intent.project) parts.push(`project ${intent.project}`);
+  if (intent.harness) parts.push(`harness ${intent.harness}`);
+  if (intent.rootPid !== undefined) parts.push(`pid ${intent.rootPid}`);
+  return parts.join(" · ");
+}
+
+function declareWorkload(args: Record<string, unknown>): string {
+  const mode = args.mode;
+  if (mode !== "eco" && mode !== "full") {
+    throw new Error("mode must be eco or full");
+  }
+
+  const project = typeof args.project === "string" ? args.project.trim() : "";
+  if (project && !project.startsWith("/")) {
+    throw new Error("project must be an absolute path");
+  }
+
+  let harness: string | undefined;
+  if (typeof args.harness === "string" && args.harness.trim()) {
+    harness = args.harness.trim().toLowerCase();
+    if (!["claude", "codex", "opencode"].includes(harness)) {
+      throw new Error("harness must be claude, codex or opencode");
+    }
+  }
+
+  let rootPid: number | undefined;
+  if (args.root_pid !== undefined) {
+    if (!Number.isInteger(args.root_pid) || (args.root_pid as number) <= 1) {
+      throw new Error("root_pid must be an integer greater than 1");
+    }
+    rootPid = args.root_pid as number;
+  }
+
+  if (!project && !harness && rootPid === undefined) {
+    throw new Error("declare at least one target: project, harness or root_pid");
+  }
+
+  const ttl = args.ttl_seconds === undefined ? 3600 : Number(args.ttl_seconds);
+  if (!Number.isFinite(ttl) || ttl < 60 || ttl > 604_800) {
+    throw new Error("ttl_seconds must be between 60 and 604800");
+  }
+
+  let maxConcurrent: number | undefined;
+  if (args.max_concurrent !== undefined) {
+    const value = Number(args.max_concurrent);
+    if (!Number.isInteger(value) || value < 1 || value > 64) {
+      throw new Error("max_concurrent must be an integer between 1 and 64");
+    }
+    maxConcurrent = value;
+  }
+
+  let id = typeof args.id === "string" ? args.id.trim() : "";
+  if (id) {
+    if (!/^[A-Za-z0-9._:-]{1,80}$/.test(id)) {
+      throw new Error("id may contain letters, digits, dot, underscore, colon and hyphen");
+    }
+  } else {
+    id = `mca-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+  }
+
+  const reason = typeof args.reason === "string"
+    ? args.reason.trim().slice(0, 200)
+    : undefined;
+
+  const intent: Intent = {
+    id,
+    mode,
+    ttlSeconds: Math.floor(ttl),
+    createdAt: Math.floor(Date.now() / 1000),
+  };
+  if (project) intent.project = project;
+  if (harness) intent.harness = harness;
+  if (rootPid !== undefined) intent.rootPid = rootPid;
+  if (maxConcurrent !== undefined) intent.maxConcurrent = maxConcurrent;
+  if (reason) intent.reason = reason;
+
+  const intents = readIntents().filter((existing) => existing.id !== id);
+  intents.push(intent);
+  writeIntents(intents);
+
+  return `✅ Declared ${id}: ${mode} for ${targetText(intent)} for ${Math.round(intent.ttlSeconds / 60)} min.\n`
+    + "The app applies it to matching agent sessions on its next tick. "
+    + "maxConcurrent is advisory; macOS has no per-process CPU quota.";
+}
+
+function clearWorkload(args: Record<string, unknown>): string {
+  const id = typeof args.id === "string" ? args.id.trim() : "";
+  if (!id) throw new Error("id is required");
+  const intents = readIntents();
+  const next = intents.filter((intent) => intent.id !== id);
+  if (next.length === intents.length) {
+    return `No active workload declaration with id ${id}.`;
+  }
+  writeIntents(next);
+  return `✅ Cleared ${id}. The app restores matching pids on its next tick.`;
+}
+
+function listWorkloads(): string {
+  const intents = readIntents();
+  if (intents.length === 0) return "No active workload declarations.";
+  const now = Math.floor(Date.now() / 1000);
+  return intents.map((intent) => {
+    const remaining = Math.max(0, intent.createdAt + intent.ttlSeconds - now);
+    const advisory = intent.maxConcurrent === undefined
+      ? ""
+      : ` · max ${intent.maxConcurrent} workers (advisory)`;
+    return `${intent.id} · ${intent.mode} · ${targetText(intent)} · ${Math.ceil(remaining / 60)} min left${advisory}`;
+  }).join("\n");
+}
 
 function helperSend(cmd: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -85,7 +317,7 @@ async function handle(req: { id: number | string; method: string; params?: Recor
   const { id, method, params } = req;
   switch (method) {
     case "initialize":
-      return { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mca", version: "1.0.0" } };
+      return { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mca", version: "1.1.0" } };
     case "tools/list":
       return { tools: TOOLS };
     case "tools/call": {
@@ -97,6 +329,9 @@ async function handle(req: { id: number | string; method: string; params?: Recor
           case "mca_start": text = await mcaStart(args.duration_seconds as number); break;
           case "mca_stop": text = await mcaStop(); break;
           case "mca_status": text = await mcaStatus(); break;
+          case "mca_declare_workload": text = declareWorkload(args); break;
+          case "mca_clear_workload": text = clearWorkload(args); break;
+          case "mca_list_workloads": text = listWorkloads(); break;
           default: return { isError: true, content: [{ type: "text", text: `Unknown: ${p.name}` }] };
         }
         return { content: [{ type: "text", text }] };

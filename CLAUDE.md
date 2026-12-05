@@ -36,7 +36,7 @@ Three interfaces, one backend:
 | Interface | Entry | For |
 |-----------|-------|-----|
 | **App** | Dock icon / Finder opens the dashboard; status item click → popover; right-click → menu | End users |
-| **MCP server** | `bun run mcp/server.ts` | AI agents — `sleep_disable/…` tools |
+| **MCP server** | `bun run mcp/server.ts` | AI agents — sleep + `mca_declare_workload/…` tools |
 | **Skill** | `/sleep-control` | Claude Code — natural language → MCP calls |
 
 The app is a regular foreground app (`LSUIElement = false`): launching it

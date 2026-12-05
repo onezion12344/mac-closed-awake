@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.13.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.14.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -79,8 +79,13 @@ reachable, then replace `landing/product-video.mp4` and the poster.
 
 ### MCP server and skill
 
-- `bun run mcp/server.ts` exposes `mca_start`, `mca_stop`, `mca_status` over
-  stdio to agents.
+- `bun run mcp/server.ts` exposes `mca_start`, `mca_stop`, `mca_status`, and the
+  workload tools `mca_declare_workload`, `mca_clear_workload`,
+  `mca_list_workloads` over stdio to agents.
+- Workload declarations are written atomically to
+  `agent-intents.json`; the app reads it on the 2 s agent tick. `mode` is
+  enforced as a QoS bias; `maxConcurrent` and `ttlSeconds` are advisory in the
+  sense that the app never kills a worker — it only expires the declaration.
 - `/sleep-control` is the Claude Code skill wrapper.
 - These are separate interfaces to the same app/helper backend.
 
@@ -89,7 +94,7 @@ reachable, then replace `landing/product-video.mp4` and the poster.
 ## Build, test, package
 
 ```bash
-./scripts/test.sh          # Swift Testing; 189 tests / 36 suites as of 2026-12-03
+./scripts/test.sh          # Swift Testing; 221 tests / 39 suites as of 2026-12-06
 ./scripts/build-app.sh     # build/MacClosedAwake.app
 ./scripts/package-dmg.sh   # build/MacClosedAwake-<version>.dmg + sha256
 ./scripts/install-dev.sh   # ~/Applications/MacClosedAwake Dev.app
@@ -121,7 +126,8 @@ Everything lives under:
 ├── focus-shield.json    # Focus Shield block list
 ├── vault/               # Focus Shield vaulted .app bundles
 ├── vault-manifest.json
-└── agent-rules.json     # (when the agent-native UI ships)
+├── agent-rules.json     # manual project/harness rules
+└── agent-intents.json   # agent-declared budgets, TTL-bounded
 ```
 
 `MCA_CONFIG_DIR=/tmp/...` redirects all of them for a throwaway copy. The dev
@@ -136,16 +142,29 @@ is true for a licence **or** an active trial. Settings shows the remaining
 days. The trial is local and offline; deleting `config.json` resets it, which
 is acceptable for this product (it is not a security boundary).
 
-### Agent-native rules (beta)
+### Agent-native rules
 
-Settings → **Agent-native rules (beta)** (Pro) adds an **Agent sessions** section
-to Core. A rule targets one session (memory only), a project folder, or a whole
+Settings → **Agent-native rules** (Pro) adds an **Agent sessions** section to
+Workload. A rule targets one session (memory only), a project folder, or a whole
 harness; project/harness rules persist to `agent-rules.json`. Eco/Full are the
-only modes in this slice; Auto and MCP are follow-ups. The store re-walks each
-session tree on the 2 s tick and restores Full when a rule is removed or the
-toggle is turned off. The live libproc cwd/process-table reader is compiled and
-unit-tested with fakes; it has not been exercised against a real harness
-session yet.
+only manual modes; Auto for agent sessions is a follow-up.
+
+An agent can declare its own budget with `mca_declare_workload`:
+
+```json
+{"mode":"eco","project":"/path/to/repo","max_concurrent":2,"ttl_seconds":3600}
+```
+
+The MCP server writes `agent-intents.json` atomically (0600); the app reads it
+on the 2 s tick, matches by root pid > project > harness, and applies the same
+`taskpolicy -b/-B` path. A manual rule always wins. Expired declarations are
+dropped and their pids promoted. `maxConcurrent` is advisory: the row shows the
+declared number, but macOS has no per-process CPU quota and the app never kills
+a worker. Use `mca_clear_workload` / `mca_list_workloads` to manage the file.
+
+The live path was verified on 2026-12-06 against a real `claude`-named process:
+Eco applied priority 4, the UI showed DECLARED / max 2 workers, and clearing
+restored priority 31.
 
 ---
 

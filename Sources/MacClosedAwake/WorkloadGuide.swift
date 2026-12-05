@@ -63,7 +63,7 @@ struct WorkloadGuideView: View {
                         icon: "person.2",
                         tint: Theme.muted,
                         title: "Agent sessions",
-                        body: "With Agent-native rules on, Workload also lists Claude Code, Codex and OpenCode sessions and lets you set a rule for one session or a whole project. It is still a beta."
+                        body: "With Agent-native rules on, Workload also lists Claude Code, Codex and OpenCode sessions. Set a rule for one session, a project folder or a whole harness — or let the harness declare a budget with mca_declare_workload. A declaration expires on its own, and your manual rule always wins."
                     )
                 }
                 .padding(22)
