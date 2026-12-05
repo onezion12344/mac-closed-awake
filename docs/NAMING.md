@@ -44,6 +44,25 @@ variant; “Sheepdog” is the guardian variant if the brand ever wants a more
 protective tone. Names built on *lock*, *guard*, *control* or *focus cop* are
 the wrong promise — the product is on the owner’s side.
 
+## Update 2026-12-05 — after the product-scope review
+
+The app now covers awake + workload + focus + clean, and the next features
+(App Intents, Rituals, auto keep-awake, agent-native rules) make it a work
+companion rather than a sleep switch. “MacClosedAwake” now describes only one
+of its jobs.
+
+- **Product name:** **Sheep**
+- **House brand:** **Yellow Sheep**
+- **CLI / codename:** **SheepMacie**
+- **If one name everywhere:** **Yellow Sheep** (distinctive, already the brand,
+  owns the mascot; longer and less descriptive).
+- **If the brand wants playfulness:** **SheepMacie** as the product (most
+  ownable/searchable; may sound like a toy next to a paid utility).
+
+See `docs/PRODUCT-IDEAS.md` for the feature bets that the name has to carry.
+The rename is still not applied; keeping `com.onezion.mac-closed-awake` and the
+repo name until the owner decides is the safe path.
+
 ## If the rename happens
 
 - Change `CFBundleDisplayName` / `CFBundleName` and the `.app` filename; keep
