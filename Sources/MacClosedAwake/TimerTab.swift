@@ -231,7 +231,7 @@ struct TimerTab: View {
                 get: { state.config.batteryNotify },
                 set: { state.setBatteryNotify($0) }
             ))
-            .toggleStyle(.liquidGlass)
+            .toggleStyle(.switch)
             .tint(Theme.teal)
             .labelsHidden()
         }
@@ -310,7 +310,7 @@ struct TimerTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .toggleStyle(.liquidGlass)
+        .toggleStyle(.switch)
         .tint(Theme.teal)
     }
 }

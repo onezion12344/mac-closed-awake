@@ -1,60 +1,60 @@
 # Liquid Glass
 
-2026-12-06. The native UI now uses a shared liquid-glass language instead of
-flat navy cards and the system segmented control. The reference is Telegram
-Mac's compact glass switcher: one translucent capsule, a selection pill that
-slides between options, and restrained highlights rather than a hard accent
-block.
+2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. The
+earlier revision replaced the system controls with a custom approximation and
+was wrong: the app now calls SwiftUI's native `glassEffect` API for panels,
+capsules and buttons, and uses the native switch style for toggles. macOS
+14–15 get a static material fallback because the API does not exist there.
 
-## What is glass
+## What is native
 
-| Piece | Implementation |
+| Piece | Implementation on macOS 26 |
 |---|---|
-| Cards and panels | `.ultraThinMaterial` + a dark tint + a top highlight + a gradient edge + a soft shadow (`LiquidGlassPanel`). |
-| Buttons | A rounded glass fill with a bright edge; primary buttons use the gold/amber glass. Press scales to 0.97. |
-| Segmented controls | One outer glass capsule; the selected option is a gold glass pill that moves with `matchedGeometryEffect` and a spring. |
-| Toggles | A glass track, a tinted fill when on, and a small specular knob. |
-| Sidebar | The selected tab is a glass pill that slides between rows, matching the Telegram switcher. |
-| Rule buttons | Full/Eco/Auto/Default and agent Eco/Full/Default share the same selected-pill material. |
-| Search field | A glass input surface rather than the native rounded border. |
+| Cards and panels | `.glassEffect(.regular, in: .rect(cornerRadius:))` (`LiquidGlassPanel`). |
+| Segmented controls | The outer capsule and the sliding selected pill both use `.glassEffect`; the pill still moves with `matchedGeometryEffect` and the project spring. |
+| Buttons | Native glass backgrounds; primary buttons add a gold tint, secondary buttons stay clear. |
+| Toggles | Restored to native `.toggleStyle(.switch)`; the system renders its Liquid Glass switch. |
+| Sidebar | Native glass selection pill with the same sliding spring. |
+| Search/licence fields | Native glass background behind a plain text field. |
+| Rule pills (Full/Eco/Auto/Default) | Selected pill uses native glass with a gold tint; unselected pills use a static gradient. |
+
+The **dense process table** and its row action buttons use a static
+glass-look gradient rather than a native glass effect per row. With 80+ apps,
+composing native effects for every row was what made the window server work
+hard; the table container and the selected rule pill still carry the native
+material.
 
 ## Motion
 
-- One spring only: `.spring(response: 0.34, dampingFraction: 0.80)`.
-- The moving selection is the only continuous animation; there are no looping
-  shimmer or particle effects. This keeps the heat cost near zero.
-- `accessibilityReduceMotion` replaces the spring with an immediate state
-  change.
-- `accessibilityReduceTransparency` replaces the material with a nearly opaque
-  dark surface; the layout and contrast do not depend on the blur.
+- One spring: `.spring(response: 0.34, dampingFraction: 0.80)`.
+- The selected segmented pill and sidebar selection slide with
+  `matchedGeometryEffect`; this is the Telegram-style switcher behaviour.
+- Reduce Motion switches immediately.
+- Reduce Transparency is honoured by the fallback surfaces.
 
-## Why not `glassEffect`
+## Hit testing
 
-The app deploys to macOS 14. SwiftUI's native Liquid Glass APIs arrive much
-later, and using them would either raise the minimum OS or produce a different
-look on older Macs. The custom material is a deliberate approximation:
+Glass is **decoration**, not a control. Every decorative glass background uses
+`.allowsHitTesting(false)`; buttons and segmented labels keep their own
+`.contentShape`. This is why the Timer preset buttons work again after the
+native-glass pass — the glass no longer swallows the click.
 
-- `.ultraThinMaterial` supplies the blur within the window.
-- A dark tint keeps the existing text contrast.
-- The edge/highlight gradients supply the "glass" read without pretending to
-  refract the desktop.
-- When the minimum OS eventually moves, `LiquidGlassPanel` and
-  `LiquidSegmentedControl` are the two places to swap in a native effect.
+## Performance
 
-## Scope
+- `LazyVStack` for the Workload table; `Focus` was already lazy.
+- Unselected row pills and row action buttons use static gradients instead of
+  per-row native glass.
+- One `glassEffect` per panel/control, not per text label.
+- Measured on 2.18.0: idle app CPU ~2.2%, not a continuous animation loop.
 
-Applied to every `Card`, every secondary/primary button, all segmented pickers
-(Workload sort/filter, Frost settings, Focus challenge, Settings), all toggles,
-the sidebar, the app-rule selector, agent-rule selector, Focus mode pills,
-battery warning chips, and the Workload search field.
-
-The dense process table rows stay flat on purpose: glass per row would add
-noise and cost without helping scanability. The table itself sits in a glass
-container.
+The Mac still has very little free disk space (the app itself warns at ≥90%);
+system-level slowness from disk pressure is separate from the glass.
 
 ## Verification
 
-- 2.17.0 screenshots: Workload table, Workload settings popover, sidebar
-  selection and the Default rule pills.
+- 2.18.0 screenshots: Workload table at 964 pt and full width, native gold
+  selected pills, sidebar glass, Freeze/Kill buttons.
+- Mouse-click test on Timer: 1 hour and 2 hours both changed the session;
+  Restore Sleep returned to normal.
 - 221 tests / 39 suites pass.
-- No new permissions, no private API, no macOS 26-only symbols.
+- No private API; deployment target remains macOS 14.

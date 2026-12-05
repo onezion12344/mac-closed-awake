@@ -141,20 +141,7 @@ struct AgentSessionsSection: View {
                     .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
-                    .background {
-                        if selected {
-                            Capsule(style: .continuous)
-                                .fill(LiquidGlass.selected)
-                                .overlay(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
-                                .shadow(color: Theme.gold.opacity(0.20), radius: 5, y: 2)
-                        } else {
-                            Capsule(style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(Capsule(style: .continuous).fill(Theme.surface.opacity(0.46)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
-                        }
-                    }
+                    .background { LiquidChoiceBackground(selected: selected) }
                     .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -171,20 +158,7 @@ struct AgentSessionsSection: View {
                     .foregroundStyle(isDefault ? Color(hex: 0x1A1206) : Theme.muted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
-                    .background {
-                        if isDefault {
-                            Capsule(style: .continuous)
-                                .fill(LiquidGlass.selected)
-                                .overlay(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
-                                .shadow(color: Theme.gold.opacity(0.20), radius: 5, y: 2)
-                        } else {
-                            Capsule(style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(Capsule(style: .continuous).fill(Theme.surface.opacity(0.46)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
-                        }
-                    }
+                    .background { LiquidChoiceBackground(selected: isDefault) }
                     .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)

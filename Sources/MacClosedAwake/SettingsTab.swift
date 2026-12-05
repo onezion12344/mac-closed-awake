@@ -179,7 +179,7 @@ struct SettingsTab: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-            .toggleStyle(.liquidGlass)
+            .toggleStyle(.switch)
             .tint(Theme.teal)
         }
     }
@@ -231,7 +231,7 @@ struct SettingsTab: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .toggleStyle(.liquidGlass)
+                .toggleStyle(.switch)
                 .tint(Theme.teal)
                 .disabled(!state.isPro)
 

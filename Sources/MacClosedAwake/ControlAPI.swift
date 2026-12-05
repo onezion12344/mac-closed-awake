@@ -741,8 +741,7 @@ final class AppControlAPI {
         default:
             throw ControlFailure(code: "bad_request", message: "Unknown tab: \(raw)")
         }
-        state.requestedTab = tab
-        state.openDashboardAction?()
+        state.requestTab(tab)
         return ["tab": tab.rawValue]
     }
 

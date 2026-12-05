@@ -128,11 +128,13 @@ challenge. See `docs/MCP-CONTROL.md`.
 
 ## Liquid Glass
 
-The app uses one translucent material across cards, buttons, toggles, the
-sidebar and the segmented rule controls. The selection is a gold glass pill
-that slides with a restrained spring; Reduce Transparency and Reduce Motion
-fall back to a solid, immediate state. The dense process table stays flat on
-purpose so numbers remain easy to scan. See `docs/LIQUID-GLASS.md`.
+On macOS 26 the app uses **Apple's native Liquid Glass** (`glassEffect`) for
+panels, buttons, the sidebar and the sliding segmented selection; toggles stay
+native switches. macOS 14–15 get a static material fallback. Dense table rows
+keep a light static finish so 80+ process rows stay responsive. Glass
+backgrounds explicitly ignore hit testing, so decorative surfaces never
+swallow a click. Reduce Transparency/Motion are honoured. See
+`docs/LIQUID-GLASS.md`.
 
 ## Workload, explained
 

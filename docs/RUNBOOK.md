@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.17.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.18.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -35,8 +35,8 @@ required; the Command Line Tools are enough.
   Workload (unified processes + core rules), Focus, Disk, Sleep blockers, Settings.
 Workload rules are **Full / Eco / Auto / Default**; Default removes the rule
 rather than storing a preference, and the MCP rule tools accept
-`mode: "default"` to do the same. The interface uses the shared liquid-glass
-material in `LiquidGlass.swift`; see `docs/LIQUID-GLASS.md`.
+`mode: "default"` to do the same. The interface uses Apple's native `glassEffect` on macOS 26 (with a static
+fallback for 14–15); see `docs/LIQUID-GLASS.md`.
 - `Sources/mca-helper/` — compiled Swift socket daemon.
 
 The app is a normal foreground app (`LSUIElement = false`): launching opens the

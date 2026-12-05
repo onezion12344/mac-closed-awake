@@ -50,8 +50,11 @@ final class AppState: ObservableObject {
     @Published private(set) var installedFocusApps: [InstalledApp] = []
     @Published private(set) var focusVaultEligibility: [String: VaultEligibility] = [:]
     @Published private(set) var dashboardVisible = false
-    /// Set by MCP `ui.open`; DashboardView consumes it and clears it.
-    @Published var requestedTab: DashboardTab?
+    /// Set by MCP `ui.open`; DashboardView consumes it and clears it. The
+    /// nonce makes a repeated request for the same tab fire even when the
+    /// window is already open on another tab.
+    @Published private(set) var requestedTab: DashboardTab?
+    @Published private(set) var tabRequestNonce = 0
     /// The tab currently on screen; heavy panel data is loaded only for it.
     private(set) var visibleTab: DashboardTab?
     private var dashboardOccluded = false
@@ -211,6 +214,18 @@ final class AppState: ObservableObject {
     private func tickUI() {
         let snapshot = session.snapshot
         if snapshot != sessionSnapshot { sessionSnapshot = snapshot }
+    }
+
+    func requestTab(_ tab: DashboardTab) {
+        requestedTab = tab
+        tabRequestNonce &+= 1
+        openDashboardAction?()
+    }
+
+    func consumeRequestedTab() -> DashboardTab? {
+        let tab = requestedTab
+        requestedTab = nil
+        return tab
     }
 
     func setDashboardVisible(_ visible: Bool) {

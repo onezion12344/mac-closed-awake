@@ -105,7 +105,7 @@ struct PopoverView: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-            .toggleStyle(.liquidGlass)
+            .toggleStyle(.switch)
             .tint(Theme.teal)
 
             HStack(spacing: 8) {

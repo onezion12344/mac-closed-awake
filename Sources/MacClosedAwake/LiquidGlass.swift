@@ -34,17 +34,27 @@ struct LiquidGlassPanel: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        shape
-            .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.97)) : AnyShapeStyle(material))
-            .overlay(shape.fill(tint.opacity(reduceTransparency ? 0.0 : 0.62)))
-            .overlay(shape.fill(LiquidGlass.highlight))
-            .overlay(
-                shape.strokeBorder(LiquidGlass.edge, lineWidth: 1)
-            )
-            .clipShape(shape)
-            .shadow(color: Color.black.opacity(0.22), radius: 12, y: 7)
+        if #available(macOS 26.0, *) {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.clear)
+                .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+                .shadow(color: Color.black.opacity(0.18), radius: 10, y: 5)
+                .allowsHitTesting(false)
+        } else {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            shape
+                .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.97)) : AnyShapeStyle(material))
+                .overlay(shape.fill(tint.opacity(reduceTransparency ? 0.0 : 0.62)))
+                .overlay(shape.fill(LiquidGlass.highlight))
+                .overlay(
+                    shape.strokeBorder(LiquidGlass.edge, lineWidth: 1)
+                )
+                .clipShape(shape)
+                .shadow(color: Color.black.opacity(0.22), radius: 12, y: 7)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -56,25 +66,39 @@ struct LiquidGlassCapsule: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     var body: some View {
-        let shape = Capsule(style: .continuous)
-        shape
-            .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.96)) : AnyShapeStyle(.ultraThinMaterial))
-            .overlay(
-                shape.fill(
+        if #available(macOS 26.0, *) {
+            Capsule(style: .continuous)
+                .fill(.clear)
+                .glassEffect(
                     selected
-                        ? AnyShapeStyle(LiquidGlass.selected)
-                        : AnyShapeStyle(tint.opacity(reduceTransparency ? 0.96 : 0.48))
+                        ? .regular.tint(Theme.gold.opacity(0.55)).interactive()
+                        : .regular,
+                    in: .capsule
                 )
-            )
-            .overlay(shape.fill(selected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LiquidGlass.highlight)))
-            .overlay(shape.strokeBorder(LiquidGlass.edge, lineWidth: 1))
-            .clipShape(shape)
-            .shadow(
-                color: selected ? Theme.gold.opacity(0.26) : Color.black.opacity(0.14),
-                radius: selected ? 8 : 5,
-                y: selected ? 3 : 2
-            )
+                .allowsHitTesting(false)
+        } else {
+            let shape = Capsule(style: .continuous)
+            shape
+                .fill(reduceTransparency ? AnyShapeStyle(tint.opacity(0.96)) : AnyShapeStyle(.ultraThinMaterial))
+                .overlay(
+                    shape.fill(
+                        selected
+                            ? AnyShapeStyle(LiquidGlass.selected)
+                            : AnyShapeStyle(tint.opacity(reduceTransparency ? 0.96 : 0.48))
+                    )
+                )
+                .overlay(shape.fill(selected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LiquidGlass.highlight)))
+                .overlay(shape.strokeBorder(LiquidGlass.edge, lineWidth: 1))
+                .clipShape(shape)
+                .shadow(
+                    color: selected ? Theme.gold.opacity(0.26) : Color.black.opacity(0.14),
+                    radius: selected ? 8 : 5,
+                    y: selected ? 3 : 2
+                )
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -113,14 +137,8 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
                         .padding(.vertical, compact ? 4 : 5)
                         .background {
                             if isSelected {
-                                Capsule(style: .continuous)
-                                    .fill(LiquidGlass.selected)
-                                    .overlay(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.white.opacity(0.10))
-                                    )
+                                LiquidGlassCapsule(selected: true)
                                     .matchedGeometryEffect(id: "selection", in: namespace)
-                                    .shadow(color: Theme.gold.opacity(0.24), radius: 6, y: 2)
                             }
                         }
                         .contentShape(Capsule(style: .continuous))
@@ -132,83 +150,10 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
         }
         .padding(3)
         .background {
-            Capsule(style: .continuous)
-                .fill(reduceTransparency ? AnyShapeStyle(Theme.surface.opacity(0.94)) : AnyShapeStyle(.ultraThinMaterial))
-                .overlay(Capsule(style: .continuous).fill(Theme.surface.opacity(0.34)))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
+            LiquidGlassCapsule(tint: Theme.surface)
         }
         .animation(reduceMotion ? nil : LiquidGlass.spring, value: selection)
     }
-}
-
-/// A switch that belongs to the same material language: a glass track, a
-/// tinted fill when on, and a small specular knob. The whole label is tappable.
-struct LiquidToggleStyle: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 10) {
-            configuration.label
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    toggle(configuration)
-                }
-
-            Button {
-                toggle(configuration)
-            } label: {
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .fill(configuration.isOn ? Theme.teal.opacity(0.60) : Color.black.opacity(0.24))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                        )
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white, Color(hex: 0xE8E2D2)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 0.5))
-                        .shadow(color: Color.black.opacity(0.30), radius: 2, y: 1)
-                        .padding(3)
-                }
-                .frame(width: 46, height: 27)
-                .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
-                .animation(reduceMotion ? nil : LiquidGlass.spring, value: configuration.isOn)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Toggle")
-            .accessibilityValue(configuration.isOn ? "On" : "Off")
-            .accessibilityAddTraits(.isButton)
-        }
-    }
-
-    private func toggle(_ configuration: Configuration) {
-        if reduceMotion {
-            configuration.isOn.toggle()
-        } else {
-            withAnimation(LiquidGlass.spring) {
-                configuration.isOn.toggle()
-            }
-        }
-    }
-}
-
-extension ToggleStyle where Self == LiquidToggleStyle {
-    static var liquidGlass: LiquidToggleStyle { LiquidToggleStyle() }
 }
 
 /// A single selectable pill for the dense row controls (Focus modes, battery
@@ -217,18 +162,35 @@ extension ToggleStyle where Self == LiquidToggleStyle {
 struct LiquidChoiceBackground: View {
     var selected: Bool
 
+    @ViewBuilder
     var body: some View {
-        if selected {
+        if #available(macOS 26.0, *), selected {
+            // Native Liquid Glass on macOS 26. Dense table rows only pay for
+            // the selected pill; the unselected pills use a static gradient.
             Capsule(style: .continuous)
-                .fill(LiquidGlass.selected)
-                .overlay(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
-                .shadow(color: Theme.gold.opacity(0.20), radius: 5, y: 2)
+                .fill(.clear)
+                .glassEffect(.regular.tint(Theme.gold.opacity(0.50)).interactive(), in: .capsule)
+                .allowsHitTesting(false)
         } else {
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule(style: .continuous).fill(Theme.surface.opacity(0.46)))
-                .overlay(Capsule(style: .continuous).strokeBorder(LiquidGlass.edge, lineWidth: 1))
+            let shape = Capsule(style: .continuous)
+            if selected {
+                shape
+                    .fill(LiquidGlass.selected)
+                    .overlay(shape.fill(Color.white.opacity(0.12)))
+                    .overlay(shape.strokeBorder(LiquidGlass.edge, lineWidth: 1))
+                    .allowsHitTesting(false)
+            } else {
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.075), Theme.surface.opacity(0.78)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(shape.strokeBorder(LiquidGlass.edge, lineWidth: 1))
+                    .allowsHitTesting(false)
+            }
         }
     }
 }

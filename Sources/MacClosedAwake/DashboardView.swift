@@ -58,17 +58,16 @@ struct DashboardView: View {
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .onAppear {
-            if let requested = state.requestedTab {
+            if let requested = state.consumeRequestedTab() {
                 tab = requested
-                state.requestedTab = nil
             }
             state.setVisibleTab(tab)
         }
         .onChange(of: tab) { _, newTab in state.setVisibleTab(newTab) }
-        .onChange(of: state.requestedTab) { _, requested in
-            guard let requested else { return }
-            tab = requested
-            state.requestedTab = nil
+        .onChange(of: state.tabRequestNonce) { _, _ in
+            if let requested = state.consumeRequestedTab() {
+                tab = requested
+            }
         }
     }
 
@@ -107,22 +106,8 @@ struct DashboardView: View {
                     .padding(.vertical, 7)
                     .background {
                         if tab == item {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Theme.surface.opacity(0.46))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(LiquidGlass.highlight)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(LiquidGlass.edge, lineWidth: 1)
-                                )
+                            LiquidGlassPanel(cornerRadius: 9, tint: Theme.surface)
                                 .matchedGeometryEffect(id: "sidebarSelection", in: sidebarNamespace)
-                                .shadow(color: Color.black.opacity(0.15), radius: 5, y: 2)
                         }
                     }
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
