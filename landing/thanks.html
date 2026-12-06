@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Thanks — MacClosedAwake</title>
+  <style>
+    :root {
+      --bg: #0d1b2a;
+      --card: #162236;
+      --border: #1e3050;
+      --text: #f5eeda;
+      --muted: #8a9ab0;
+      --gold: #f0c04a;
+      --teal: #3a8a8a;
+      --orange: #e8935a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 0%, #16283f 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      line-height: 1.6;
+    }
+    .card {
+      width: min(560px, 100%);
+      padding: 34px 30px;
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(240, 192, 74, 0.08), rgba(240, 192, 74, 0) 40%), var(--card);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+    }
+    .mark { font-size: 34px; line-height: 1; margin-bottom: 12px; }
+    h1 { margin: 0 0 10px; font-size: 26px; letter-spacing: -0.4px; }
+    p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+    ol { margin: 4px 0 20px; padding-left: 20px; color: var(--text); font-size: 14px; }
+    li { margin-bottom: 8px; }
+    code {
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--teal);
+      font-family: "SF Mono", ui-monospace, monospace;
+      font-size: 12px;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+    a.button {
+      display: inline-block;
+      padding: 11px 18px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--gold), var(--orange));
+      color: #0d1b2a;
+      font-weight: 700;
+      font-size: 13px;
+      text-decoration: none;
+    }
+    a.ghost {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .small { margin-top: 18px; font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark">✓</div>
+    <h1>Payment received</h1>
+    <p>Paddle is sending your receipt. MacClosedAwake sends the license code separately to the email address you used at checkout.</p>
+    <ol>
+      <li>Open the email from MacClosedAwake and copy the code that starts with <code>MCA-</code>.</li>
+      <li>Open MacClosedAwake → <strong>Settings → Licence</strong>.</li>
+      <li>Paste the code and press <strong>Activate</strong>.</li>
+    </ol>
+    <p>The code is verified offline on your Mac. Keep the email: you need the same code to activate on your other Macs.</p>
+    <div class="actions">
+      <a class="button" href="https://github.com/onezion12344/mac-closed-awake/releases/latest">Download MacClosedAwake</a>
+      <a class="button ghost" href="./#pricing">Back to pricing</a>
+    </div>
+    <p class="small">No email after a few minutes? Check spam, then open an issue at <a href="https://github.com/onezion12344/mac-closed-awake/issues" style="color:var(--teal)">github.com/onezion12344/mac-closed-awake/issues</a> with your Paddle order number (never post your license code).</p>
+  </main>
+</body>
+</html>
