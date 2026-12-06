@@ -76,8 +76,7 @@ public struct AgentRuleDocument: Equatable, Sendable {
                   persistedTargets.contains(target),
                   let rawValue = object["value"] as? String,
                   let modeText = object["mode"] as? String,
-                  let mode = RuleMode(rawValue: modeText),
-                  mode != .auto
+                  let mode = RuleMode(rawValue: modeText)
             else { continue }
 
             let value = target == "project"
@@ -104,7 +103,7 @@ public struct AgentRuleDocument: Equatable, Sendable {
 
     public func save(to url: URL) throws {
         let encoded = rules
-            .filter { Self.persistedTargets.contains($0.target) && $0.mode != .auto }
+            .filter { Self.persistedTargets.contains($0.target) }
             .map { rule -> [String: Any] in
                 [
                     "target": rule.target,
@@ -235,6 +234,12 @@ public final class AgentRulesStore {
     private let runner: TaskpolicyRunning
     private var ticking = false
 
+    /// Auto for an agent session means: Full while the app that launched the
+    /// session (Orca, Terminal, iTerm, VS Code) is frontmost, Eco otherwise.
+    /// An agent has no window of its own, so its source app is the best
+    /// available proxy for "the owner is looking at this session".
+    public var frontmostBundle: () -> String? = { nil }
+
     public init(
         rulesURL: URL = AgentRulesStore.defaultRulesURL,
         intentsURL: URL = AgentRulesStore.defaultIntentsURL,
@@ -265,12 +270,12 @@ public final class AgentRulesStore {
     /// Precedence: session > project (longest matching prefix) > harness.
     /// `nil` means no rule matches and the session must not be touched.
     public func match(for session: AgentSession) -> AgentRuleMatch? {
-        if let rule = sessionRules[session.id], rule.mode != .auto {
+        if let rule = sessionRules[session.id] {
             return AgentRuleMatch(target: .session(session.id), mode: rule.mode)
         }
 
         let projects = document.rules.filter {
-            $0.target == "project" && $0.mode != .auto
+            $0.target == "project"
                 && AgentProjectPath.matches(rule: $0.value, path: session.projectPath)
         }
         if let best = projects.max(by: { $0.value.count < $1.value.count }) {
@@ -278,7 +283,7 @@ public final class AgentRulesStore {
         }
 
         if let rule = document.rules.first(where: {
-            $0.target == "harness" && $0.value == session.harness.rawValue && $0.mode != .auto
+            $0.target == "harness" && $0.value == session.harness.rawValue
         }) {
             return AgentRuleMatch(target: .harness(rule.value), mode: rule.mode)
         }
@@ -314,6 +319,14 @@ public final class AgentRulesStore {
             .max(by: { $0.createdAt < $1.createdAt })
     }
 
+    /// Turns the selected Auto into the mode the scheduler should get right
+    /// now. Eco/Full pass through unchanged.
+    public func resolve(_ mode: RuleMode, session: AgentSession) -> RuleMode {
+        guard mode == .auto else { return mode }
+        guard let source = session.sourceBundleId else { return .eco }
+        return frontmostBundle() == source ? .full : .eco
+    }
+
     public func state(isPro: Bool) -> AgentRulesState {
         AgentRulesState(
             sessions: sessions.map { session in
@@ -330,16 +343,14 @@ public final class AgentRulesStore {
 
     // MARK: - Mutations
 
-    /// Stores a rule and enforces it immediately. `mode` is `.eco` or `.full`.
+    /// Stores a rule and enforces it immediately. Auto resolves per session:
+    /// Full while the source app is frontmost, Eco otherwise.
     @discardableResult
     public func set(
         target: AgentRuleTarget,
         mode: RuleMode,
         isPro: Bool
     ) async -> RuleChangeResult {
-        // Auto follows the frontmost app; that plumbing is a follow-up slice,
-        // so the mode is rejected rather than silently coerced to Full.
-        guard mode != .auto else { return .invalid }
         // The section is Pro-gated as a whole (design doc): Free users see the
         // rows, not the controls. Manual Eco/Full is therefore Pro-only here.
         guard isPro else { return .pro }
@@ -439,7 +450,8 @@ public final class AgentRulesStore {
         for session in discovered {
             let manual = match(for: session)
             let declared = isPro ? declaration(for: session) : nil
-            guard let mode = manual?.mode ?? declared?.mode else { continue }
+            guard let rawMode = manual?.mode ?? declared?.mode else { continue }
+            let mode = resolve(rawMode, session: session)
             targets[session.id] = (
                 session,
                 mode,

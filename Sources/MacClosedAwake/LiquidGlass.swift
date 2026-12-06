@@ -170,7 +170,7 @@ struct LiquidSegmentedControl<Option: Hashable>: View {
                         }
                     }
                 } label: {
-                    Text(title(option))
+                    Text(LocalizedStringKey(title(option)))
                         .font(Theme.label(compact ? 9 : 10, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? Color(hex: 0x1A1206) : Theme.text.opacity(0.78))
                         .lineLimit(1)

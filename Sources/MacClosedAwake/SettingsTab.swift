@@ -6,6 +6,7 @@ struct SettingsTab: View {
     @State private var licence = ""
     @State private var confirmDeactivate = false
     @State private var confirmNuclear: NuclearMode?
+    @State private var confirmAgentOff = false
 
     var body: some View {
         ScrollView {
@@ -13,12 +14,26 @@ struct SettingsTab: View {
                 licenceCard
                 helperCard
                 windowCard
+                appearanceCard
                 frostCard
                 agentRulesCard
                 nuclearCard
                 aboutCard
             }
             .padding(20)
+        }
+        .confirmationDialog(
+            "Turn off Agent-native rules?",
+            isPresented: $confirmAgentOff,
+            titleVisibility: .visible
+        ) {
+            Button("Turn Off and Restore Defaults", role: .destructive) {
+                state.setAgentNativeRules(false)
+                confirmAgentOff = false
+            }
+            Button("Cancel", role: .cancel) { confirmAgentOff = false }
+        } message: {
+            Text("Every agent session immediately returns to the normal macOS scheduler. Saved project and harness rules stay on disk; turning the setting back on applies them again.")
         }
         .alert(
             confirmNuclear == .restart ? "Restart this Mac?" : "Shut down this Mac?",
@@ -184,6 +199,78 @@ struct SettingsTab: View {
         }
     }
 
+    private var appearanceCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(text: "Language & style")
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Language")
+                            .font(Theme.label(12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("The app follows macOS by default. A chosen language applies after the next launch.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    LiquidSegmentedControl(
+                        options: AppLanguage.allCases,
+                        selection: Binding(
+                            get: { state.config.language },
+                            set: { state.setLanguage($0) }
+                        ),
+                        title: { $0.title },
+                        compact: true
+                    )
+                    .frame(maxWidth: 250)
+                }
+
+                Divider().overlay(Theme.border)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Explanation style")
+                            .font(Theme.label(12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text(state.config.uiStyle.detail)
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    LiquidSegmentedControl(
+                        options: UIWritingStyle.allCases,
+                        selection: Binding(
+                            get: { state.config.uiStyle },
+                            set: { state.setUIWritingStyle($0) }
+                        ),
+                        title: { $0.title },
+                        compact: true
+                    )
+                    .frame(maxWidth: 220)
+                }
+
+                Divider().overlay(Theme.border)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Setup")
+                            .font(Theme.label(12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Language, helper install, a short tour and the Pro trial.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Button("Run Setup Again") { state.setupVisible = true }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+    }
+
     private var frostCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
@@ -219,7 +306,16 @@ struct SettingsTab: View {
                 SectionTitle(text: "Agent-native rules")
                 Toggle(isOn: Binding(
                     get: { state.config.agentNativeRules },
-                    set: { state.setAgentNativeRules($0) }
+                    set: { enabled in
+                        if enabled {
+                            state.setAgentNativeRules(true)
+                        } else {
+                            // Turning the dimension off restores every
+                            // controlled pid. That is a visible behaviour
+                            // change, so it gets an explicit confirmation.
+                            confirmAgentOff = true
+                        }
+                    }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Control Claude Code, Codex and OpenCode sessions")

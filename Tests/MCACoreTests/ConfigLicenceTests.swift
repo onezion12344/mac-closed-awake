@@ -25,6 +25,12 @@ struct AppConfigTests {
         #expect(config.batteryProtect == true)
         #expect(config.forceSleep == false)
         #expect(config.lowMotionInLowPower == true)
+        #expect(config.setupCompleted == false)
+        #expect(config.language == .system)
+        #expect(config.uiStyle == .friendly)
+        #expect(config.backpack.enabled == false)
+        #expect(config.backpack.intensity == .moderate)
+        #expect(config.backpack.lowerPriority == true)
         #expect(config.isAwake == false)
         #expect(config.isPro == false)
         #expect(config.keepDisplayAwake == true)
@@ -59,6 +65,16 @@ struct AppConfigTests {
             config.batteryProtect = false
             config.forceSleep = true
             config.lowMotionInLowPower = false
+            config.setupCompleted = true
+            config.language = .chinese
+            config.uiStyle = .technical
+            config.backpack.enabled = true
+            config.backpack.intensity = .aggressive
+            config.backpack.basis = .workload
+            config.backpack.workloadThreshold = 55
+            config.backpack.freezeOrder = .myList
+            config.backpack.customOrder = ["com.example.editor", "com.example.browser"]
+            config.backpack.whitelist = ["com.example.keep"]
             config.isAwake = true
             config.isPro = true
             config.keepDisplayAwake = false
@@ -117,6 +133,30 @@ struct AppConfigTests {
 
             #expect(loaded.lowMotionInLowPower == true)
         }
+    }
+
+    @Test("an existing config counts as set up; a fresh one does not")
+    func setupCompletionDefaultsByAge() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("config.json")
+            try Data(#"{"remaining": 42}"#.utf8).write(to: url)
+
+            #expect(try AppConfig.load(from: url).setupCompleted == true)
+            #expect(AppConfig().setupCompleted == false)
+        }
+    }
+
+    @Test("a partial backpack object decodes with safe defaults")
+    func partialBackpackDecodes() throws {
+        let fixture = #"{"backpack": {"enabled": true, "intensity": "aggressive"}}"#
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(fixture.utf8))
+
+        #expect(config.backpack.enabled == true)
+        #expect(config.backpack.intensity == .aggressive)
+        #expect(config.backpack.basis == .temperature)
+        #expect(config.backpack.freezeApps == false)
+        #expect(config.backpack.onlyWhenLidClosed == true)
+        #expect(config.backpack.customOrder.isEmpty)
     }
 
     @Test("missing files use defaults and malformed files fail loudly")

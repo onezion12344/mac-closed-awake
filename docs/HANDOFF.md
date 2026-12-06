@@ -3,7 +3,7 @@
 **Product:** Native macOS agent-workstation utility. Keeps the Mac awake with
 the lid closed, schedules apps against the P/E split, blocks distractions, and
 freezes runaways.
-**Current:** Native 2.0, version **2.18.3**, macOS 14+, 222 tests / 39 suites.
+**Current:** Native 2.0, version **2.19.0**, macOS 14+, 252 tests / 45 suites.
 **Site:** https://onezion12344.github.io/mac-closed-awake/
 **Status:** shipping; live Stripe links, the fixed Codex film, agent-declared
 workload budgets, and the full MCP control plane are live. Remaining: a
@@ -82,7 +82,7 @@ Other interfaces:
 ## Run, test, build, package
 
 ```bash
-./scripts/test.sh          # 221 tests / 39 suites
+./scripts/test.sh          # 252 tests / 45 suites
 ./scripts/build-app.sh     # build/MacClosedAwake.app
 ./scripts/package-dmg.sh   # build/MacClosedAwake-<version>.dmg
 ./scripts/install-dev.sh   # ~/Applications/MacClosedAwake Dev.app
@@ -101,8 +101,7 @@ with a 15 s artifact-settle delay.
 ## What is live
 
 - Landing page, 48-second film, Core section, pricing/trial banner.
-- **GitHub release `v2.18.3`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Default** rules, native
-  Liquid Glass, Low Motion in Low Power Mode, and the clarified frost settings); `releases/latest` resolves to it.
+- **GitHub release `v2.19.0`** with the native DMG (full MCP control plane, Full/Eco/Auto/**Boost**/**Default** rules, agent rows in the Workload table, Backpack Mode marked experimental, Setup + zh-Hans localization); `releases/latest` resolves to it.
 - Live Stripe Payment Links + `mca-license` worker (`health ok`, verified from the render host; the local network resets `workers.dev` TLS).
 - Fixed 48-second film (`34ba43d0…`) with the Codex lid-scene card.
 - Personal site MacClosedAwake project and `/cv/` entry (updated 2026-12-03).
@@ -146,13 +145,18 @@ with a 15 s artifact-settle delay.
   The ice now gets a one-shot specular sweep when it appears.
 - **Window recovery:** if the dashboard is minimised, activating the app
   deminiaturizes it instead of leaving a running app with nothing on screen.
+- **Workload 2.19:** sort by **RAM / CPU / Eco** (Auto → Eco → Full → Boost → Default inside By Eco); the Core-rule filter is gone. Agent sessions are rows in the same table, with Project and Source columns and the same Eco/Full/Boost/Auto/Default, Freeze and Kill controls. Auto follows the source app being frontmost.
+- **Boost:** Full plus the highest `taskpolicy -t 0 -l 0` QoS tiers. It is a stronger scheduler hint, not a P-core pin or a CPU quota; Full-like for the free rule limit.
+- **Backpack Mode (experimental):** Timer-page card and advanced sheet. Temperature from AppleSMC (M-series `flt ` keys, `sp78` fallback) or system workload; Hall-sensor lid gate (`AppleClamshellState`); Lenient/Moderate/Aggressive thresholds; bias, auto-pause and restore-sleep actions. Auto-pause is **off by default** because a long-stopped GUI app can take seconds to wake; when enabled it skips apps above 1 GB unless the owner opts in, and never touches input methods, menu-bar agents, terminals, IDEs, Orca, Magpie or agent harnesses. Agent harnesses, terminals, IDEs, input methods, menu-bar agents and Magpie/Orca are never auto-paused. A manual unfreeze starts a 5-minute cooldown; opening the lid releases everything the guard paused.
+- **Setup and language:** first-run sheet (language, helper, tour, trial). `zh-Hans` Localizable.strings ships in the bundle; the Settings language choice writes `AppleLanguages` and applies on the next launch. Simple/Technical writing style is stored in config and changes the Workload guide, legend and help copy.
+- **Freeze recovery:** the frozen list refreshes every 3 s even when Workload is not visible, so the Dock badge, Dock menu and a new menu-bar “Frozen apps” submenu work from anywhere. Thaw clears scheduler bias before SIGCONT and says a large app may take seconds to redraw.
 - **Liquid Glass:** on macOS 26 the app calls native `glassEffect` for panels,
   capsules, buttons and the moving segmented selection; toggles are native
   `.switch`. Dense table row pills/actions use a cheap static gradient, and
   the Workload table is lazy. Glass backgrounds ignore hit testing, fixing the
   regression where decorative glass swallowed button clicks. macOS 14–15 keep
   a static fallback. See `docs/LIQUID-GLASS.md`.
-- 222 tests / 39 suites pass; release app builds.
+- 252 tests / 45 suites pass; release app builds.
 
 ---
 
@@ -193,6 +197,7 @@ with a 15 s artifact-settle delay.
 - **Eco is a QoS bias, not a core pin.** `taskpolicy -b` sets background QoS;
   macOS has no cpuset. Full restores the OS default.
 - **Freeze does not free RAM.** SIGSTOP zeroes CPU; pages are reclaimed later.
+- **Freezing large GUI apps is experimental.** A long-stopped app can take seconds to wake, and one holding a shared resource can wedge. Backpack auto-pause is off by default and never targets agent harnesses, terminals, IDEs, input methods or menu-bar agents. Manual Freeze remains available with an explicit warning.
 - **Bundle rules are bundle-keyed.** Bare binaries (`claude.exe`, `node`,
   `python3.13`) have no bundle rule; they appear as agent sessions or inherit
   the rule of the app that launched them.

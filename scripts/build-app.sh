@@ -24,6 +24,15 @@ if [ -f "$ROOT/icon.icns" ]; then
     cp "$ROOT/icon.icns" "$CONTENTS/Resources/icon.icns"
 fi
 
+# Localizations live beside Info.plist, not under a Resources subdirectory in
+# the source tree. SwiftUI's Text("literal") resolves against the main bundle.
+if [ -d "$ROOT/Resources/zh-Hans.lproj" ]; then
+    cp -R "$ROOT/Resources/zh-Hans.lproj" "$CONTENTS/Resources/"
+fi
+if [ -d "$ROOT/Resources/en.lproj" ]; then
+    cp -R "$ROOT/Resources/en.lproj" "$CONTENTS/Resources/"
+fi
+
 # Sign innermost first. `--deep` is deliberately avoided: it signs whatever it
 # finds, including stray files, instead of only our two binaries.
 codesign --force -s - "$CONTENTS/Helpers/mca-helper"

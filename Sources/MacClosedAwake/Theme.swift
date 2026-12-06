@@ -53,7 +53,7 @@ struct SectionTitle: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(LocalizedStringKey(text))
             .font(Theme.label(11, weight: .semibold))
             .tracking(0.8)
             .foregroundStyle(Theme.muted)

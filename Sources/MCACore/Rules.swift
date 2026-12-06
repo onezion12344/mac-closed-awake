@@ -5,6 +5,14 @@ public enum RuleMode: String, Codable, CaseIterable, Sendable {
     case full
     case eco
     case auto
+    /// Full scheduling plus the highest latency/throughput QoS tiers. This is
+    /// the closest macOS offers to a positive performance bias; it is still a
+    /// hint to the scheduler, not a P-core pin.
+    case boost
+
+    /// Boost behaves like Full for limits and locking: it never consumes a
+    /// free rule slot and is never locked by the free tier.
+    public var isFullLike: Bool { self == .full || self == .boost }
 }
 
 public struct AppRule: Equatable, Sendable {
@@ -133,25 +141,38 @@ public struct TaskpolicyRunner: TaskpolicyRunning {
 
     public func apply(_ mode: RuleMode, to pid: pid_t) async -> Bool {
         guard Self.isEligible(pid) else { return false }
-        let flag = mode == .eco ? "-b" : "-B"
         return await Task.detached(priority: .utility) {
-            Self.run(flag: flag, pid: pid)
+            Self.run(mode: mode, pid: pid)
         }.value
     }
 
     public func applySync(_ mode: RuleMode, to pid: pid_t) -> Bool {
         guard Self.isEligible(pid) else { return false }
-        return Self.run(flag: mode == .eco ? "-b" : "-B", pid: pid)
+        return Self.run(mode: mode, pid: pid)
     }
 
     private static func isEligible(_ pid: pid_t) -> Bool {
         pid > 1 && pid != getpid() && pid != getppid()
     }
 
-    private static func run(flag: String, pid: pid_t) -> Bool {
+    /// `-t 0 -l 0` are the highest throughput and latency QoS tiers (0 is
+    /// highest, 5 lowest). `-B` first clears a prior background priority so a
+    /// Boost rule also lifts an app that was previously on Eco.
+    static func arguments(for mode: RuleMode, pid: pid_t) -> [String] {
+        switch mode {
+        case .eco:
+            return ["-b", "-p", String(pid)]
+        case .boost:
+            return ["-B", "-t", "0", "-l", "0", "-p", String(pid)]
+        case .full, .auto:
+            return ["-B", "-p", String(pid)]
+        }
+    }
+
+    private static func run(mode: RuleMode, pid: pid_t) -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = [flag, "-p", String(pid)]
+        process.arguments = arguments(for: mode, pid: pid)
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         // `waitUntilExit()` services the calling thread's run loop and has a
@@ -308,7 +329,7 @@ public final class RulesStore {
 
     public static func activeRules(_ rules: [String: AppRule]) -> [(bundleId: String, rule: AppRule)] {
         rules.compactMap { bundleId, rule in
-            rule.mode != .full ? (bundleId: bundleId, rule: rule) : nil
+            rule.mode.isFullLike ? nil : (bundleId: bundleId, rule: rule)
         }
     }
 
@@ -319,8 +340,8 @@ public final class RulesStore {
         activeCount: Int
     ) -> RuleChangeResult {
         if mode == .auto && !isPro { return .pro }
-        let wasActive = existingMode != nil && existingMode != .full
-        if !isPro && mode != .full && !wasActive && activeCount >= freeLimit {
+        let wasActive = existingMode != nil && existingMode?.isFullLike == false
+        if !isPro && !mode.isFullLike && !wasActive && activeCount >= freeLimit {
             return .limit(freeLimit)
         }
         return .ok(mode)
@@ -330,6 +351,7 @@ public final class RulesStore {
         switch ruleMode {
         case .eco: return .eco
         case .full: return .full
+        case .boost: return .boost
         case .auto: return isFront ? .full : .eco
         }
     }
@@ -353,7 +375,7 @@ public final class RulesStore {
                 name: rule.name,
                 mode: rule.mode,
                 addedAt: rule.addedAt,
-                locked: rule.mode != .full && !allowed.contains(bundleId)
+                locked: !rule.mode.isFullLike && !allowed.contains(bundleId)
             )
         }
         .sorted { $0.addedAt < $1.addedAt }
@@ -400,7 +422,7 @@ public final class RulesStore {
             return .invalid
         }
         let targets = pids ?? resolvePids(for: [bundleId])
-        await applyPids(targets, mode: mode == .full ? .full : .eco)
+        await applyPids(targets, mode: mode.isFullLike ? mode : .eco)
         return .ok(mode)
     }
 
@@ -435,7 +457,7 @@ public final class RulesStore {
         for app in byBundle.values {
             guard let rule = document.rules[app.bundleId] else { continue }
             let mode: RuleMode
-            if rule.mode != .full && !allowed.contains(app.bundleId) {
+            if !rule.mode.isFullLike && !allowed.contains(app.bundleId) {
                 mode = .full
             } else {
                 mode = Self.desiredMode(ruleMode: rule.mode, isFront: app.bundleId == frontBundleId) ?? .full

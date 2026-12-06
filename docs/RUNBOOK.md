@@ -1,7 +1,7 @@
 # MacClosedAwake Runbook
 
 **Current architecture:** Native 2.0 — AppKit + SwiftUI, SwiftPM, helper v3.
-App version **2.18.3**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
+App version **2.19.0**, minimum macOS **14.0**. Electron 1.12 is frozen at tag
 `electron-1.12.0`; its source remains at the repo root for reference but is not
 built or shipped. See `docs/NATIVE-2.0.md` for the rewrite rationale.
 
@@ -108,7 +108,7 @@ reachable, then replace `landing/product-video.mp4` and the poster.
 ## Build, test, package
 
 ```bash
-./scripts/test.sh          # Swift Testing; 221 tests / 39 suites as of 2026-12-06
+./scripts/test.sh          # Swift Testing; 252 tests / 45 suites as of 2026-12-06
 ./scripts/build-app.sh     # build/MacClosedAwake.app
 ./scripts/package-dmg.sh   # build/MacClosedAwake-<version>.dmg + sha256
 ./scripts/install-dev.sh   # ~/Applications/MacClosedAwake Dev.app

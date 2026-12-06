@@ -1,0 +1,423 @@
+/* MacClosedAwake — Simplified Chinese (zh-Hans)
+   Keys are the exact English string literals used in the SwiftUI sources.
+   Interpolated strings (containing \(...)) are intentionally absent: their
+   keys can never match at runtime. */
+
+/* ── DashboardView.swift ───────────────────────────────────────────── */
+
+"Timer" = "计时器";
+"Workload" = "负载";
+"Focus" = "专注";
+"Disk" = "磁盘";
+"Sleep blockers" = "睡眠阻止";
+"Settings" = "设置";
+"MacClosedAwake" = "MacClosedAwake";
+"Helper connected" = "辅助程序已连接";
+"Helper unavailable" = "辅助程序不可用";
+"Pro" = "Pro";
+"Free" = "免费版";
+"How Workload works" = "负载如何工作";
+"Workload settings" = "负载设置";
+"Stop keeping the dashboard in front" = "不再让仪表盘置顶";
+"Keep the dashboard in front of other apps" = "让仪表盘始终位于其他应用前面";
+"Unpin dashboard" = "取消固定仪表盘";
+"Pin dashboard on top" = "将仪表盘固定在最前";
+"Measured with libproc — memory, CPU and core scheduling in one place" = "使用 libproc 测量——内存、CPU 与核心调度集中在一处";
+"Hide sends an app away; Block adds a challenge; Vault moves the bundle" = "隐藏会直接收起应用；拦截会增加一道验证；保管库会移动应用包";
+"Read-only scan — only rebuildable caches can be deleted" = "只读扫描——仅可删除可重建的缓存";
+"Assertions belong to the process that took them" = "断言属于发起它的进程";
+"Licence, helper, startup and Nuclear" = "许可证、辅助程序、启动与核选项";
+
+/* ── TimerTab.swift ────────────────────────────────────────────────── */
+
+"30 minutes" = "30 分钟";
+"1 hour" = "1 小时";
+"2 hours" = "2 小时";
+"4 hours" = "4 小时";
+"Start a session" = "开始时段";
+"Forever" = "永久";
+"Restore Sleep" = "恢复睡眠";
+"Cancel timer and restore sleep" = "取消计时并恢复睡眠";
+"On charger" = "接通电源";
+"On battery" = "使用电池";
+"Low Power Mode" = "低电量模式";
+"Read-only here — the toggle lives in System Settings → Battery." = "此处只读——开关位于“系统设置”→“电池”。";
+"ON" = "开";
+"OFF" = "关";
+"Low Motion in Low Power Mode" = "低电量模式下减弱动态效果";
+"Turns off glass blur and spring animations in this app while macOS Low Power Mode is on." = "当 macOS 低电量模式开启时，关闭本应用中的玻璃模糊和弹簧动画。";
+"Low Motion is active — glass blur and spring animations are off." = "减弱动态效果已启用——玻璃模糊和弹簧动画均已关闭。";
+"Power protection" = "电源保护";
+"Keep display awake" = "保持屏幕常亮";
+"Holds a display assertion while a session is active." = "时段进行期间持有屏幕断言。";
+"Battery protection (≤2%)" = "电池保护（≤2%）";
+"Restores sleep automatically so macOS can shut down cleanly." = "自动恢复睡眠，让 macOS 能正常关机。";
+"Force sleep at ≤2%" = "≤2% 时强制睡眠";
+"Sleep immediately at critical battery, even with the lid open." = "电量危急时立即睡眠，即使盖子打开。";
+"One-minute grace" = "一分钟宽限";
+"Wait 60 seconds for a charger before the forced sleep." = "强制睡眠前等待 60 秒，看是否接上电源。";
+"Available when Force sleep is on." = "仅在开启“强制睡眠”时可用。";
+"Sessions persist in config.json; a crash or relaunch resumes them. Restore Sleep is the only action that re-enables sleep." = "保持唤醒状态会保存在 config.json 中，崩溃或重新启动后会继续。“恢复睡眠”是唯一会重新启用睡眠的操作。";
+"Backpack Mode" = "背包模式";
+"For a Mac in a bag: watches heat while the lid is closed and slows or pauses the heaviest apps. At critical heat it can restore sleep." = "适用于放在包里的 Mac：合盖时监测温度，减慢或暂停最耗资源的应用。温度危急时可恢复睡眠。";
+"Advanced…" = "高级…";
+"Active while this session keeps the Mac awake." = "在本次保持唤醒期间生效。";
+"Start a session to use it in a bag." = "先开始一个保持唤醒时段，才能在包中使用。";
+"Low-battery notifications" = "低电量通知";
+"Reminders while a session is active. Allow MacClosedAwake in System Settings → Notifications." = "时段进行期间发送提醒。请在“系统设置”→“通知”中允许 MacClosedAwake。";
+"Warn me at" = "提醒电量";
+"The 2% critical alert is always sent. Its wording follows the protections above." = "2% 危急提醒始终会发送，其措辞取决于上方的保护设置。";
+
+/* ── WorkloadTab.swift ─────────────────────────────────────────────── */
+
+"CPU figures are lifetime averages until the second sample lands; they are labelled rather than passed off as live." = "在第二次采样完成前，CPU 数值是生命周期平均值；界面会标注这一点，而不会把它当作实时值。";
+"Unfreeze All" = "全部解冻";
+"Resume every frozen app at once." = "一次恢复所有已冻结的应用。";
+"Freeze" = "冻结";
+"Kill" = "强制退出";
+"Cancel" = "取消";
+"RAM" = "内存";
+"Pressure free" = "压力余量";
+"Swap" = "交换空间";
+"Sampling…" = "采样中…";
+"Free covers manual Eco or Full for five apps. Auto follows the front app and is part of Pro. Rules beyond the free limit stay on disk but are shown locked and are never enforced." = "免费版支持为五个应用手动设置节能或完整。自动规则跟随前台应用，属于 Pro。超出免费上限的规则仍保存在磁盘上，但会显示为锁定，且绝不会被执行。";
+"Unlock Pro" = "解锁 Pro";
+"Search apps, bundle IDs, projects or sources" = "搜索应用、Bundle ID、项目或来源";
+"Refresh sample" = "刷新采样";
+"Refresh workload sample" = "刷新负载采样";
+"App" = "应用";
+"Project" = "项目";
+"Source" = "来源";
+"Memory" = "内存";
+"CPU" = "CPU";
+"Procs" = "进程";
+"Core" = "核心";
+"Badge = what macOS is doing. Buttons = the rule you set. A bare binary follows its launcher app." = "徽标 = macOS 当前的行为。按钮 = 你设置的规则。裸二进制会跟随其启动应用。";
+"No apps match." = "没有匹配的应用。";
+"bin" = "二进制";
+"agent" = "智能体";
+"not running" = "未运行";
+"LOCKED" = "已锁定";
+"FROZEN" = "已冻结";
+"partial stop" = "部分暂停";
+"Finish freeze" = "完成冻结";
+"Unfreeze" = "解冻";
+"Kill…" = "强制退出…";
+"Agent rule scope" = "智能体规则范围";
+"This session" = "本会话";
+"This project" = "本项目";
+"What the kernel says right now. “partial” means the app's helpers have mixed priorities." = "内核当前的状态。“部分”表示应用的辅助进程优先级不一致。";
+"Set Full" = "设为完整";
+"This rule is beyond the free limit. Setting Full makes it enforceable." = "此规则超出免费上限。设为完整后即可执行。";
+"Default" = "默认";
+"Choose Full, Eco, Auto or Default. Default removes the rule and lets macOS schedule normally." = "选择完整、节能、自动或默认。默认会移除规则，让 macOS 正常调度。";
+"Choose Full, Eco, Auto or Default for this session." = "为此会话选择完整、节能、自动或默认。";
+"app rule" = "应用规则";
+"Core rules target an app bundle; a binary inherits its launcher's rule." = "核心规则针对应用包；二进制会继承其启动器的规则。";
+"The badge says what macOS is doing; the buttons say what you asked for. Freeze pauses an app without closing it, and Kill quits it. A row marked agent is a Claude Code, Codex or OpenCode session; Project is its folder and Source is the app that launched it. Open the ? guide for a picture-and-legend version." = "徽标表示 macOS 当前的行为；按钮表示你设置的规则。冻结会暂停应用但不关闭它，强制退出则会退出应用。标记为 agent 的行是 Claude Code、Codex 或 OpenCode 会话；项目是它所在的文件夹，来源是启动它的应用。打开 ? 指南可查看图解与图例版本。";
+"The Core column has two parts: the badge is what macOS is doing right now, the buttons are the rule you set. A row that says “follows Orca” is a bare binary — it inherits the rule of the app that launched it. Agent rows are terminal sessions with a Project and a Source app; Auto follows the source app being frontmost. Freeze pauses CPU, not memory. Kill is the only destructive action." = "核心列由两部分组成：徽标是 macOS 当前的行为，按钮是你设置的规则。显示“跟随 Orca”的行是裸二进制——它继承启动它的应用的规则。智能体行是带有项目和来源应用的终端会话；自动会跟随来源应用是否在前台。冻结暂停的是 CPU，不是内存。强制退出是唯一的破坏性操作。";
+"Eco — bias this app and its helpers to efficiency cores. Cooler and easier on the battery." = "节能——让此应用及其辅助进程偏向能效核心。更凉快，也更省电。";
+"Full — use the normal macOS scheduler. macOS cannot pin an app to performance cores." = "完整——使用 macOS 的正常调度器。macOS 无法把应用固定到性能核心。";
+"Boost — Full plus the highest latency and throughput QoS tiers. A stronger hint to the scheduler, still not a P-core pin." = "加速——在完整的基础上使用最高延迟与吞吐 QoS 层级。这是对调度器更强的提示，仍不是固定到性能核心。";
+"Auto — Eco in the background, Full when in front (Pro)." = "自动——后台时节能，前台时完整（Pro）。";
+"New to Workload?" = "第一次使用负载？";
+"Default — no manual preference. An agent declaration still applies if one exists." = "默认——没有手动偏好。若智能体已声明，仍会沿用该声明。";
+"Eco — bias this session and all its workers toward efficiency cores." = "节能——让此会话及其所有工作进程偏向能效核心。";
+"Full — restore the normal macOS scheduler for this session." = "完整——为此会话恢复 macOS 的正常调度器。";
+"Boost — Full plus the highest QoS tiers for this session. A hint, not a P-core pin." = "加速——为此会话在完整的基础上使用最高 QoS 层级。只是提示，并非固定到性能核心。";
+"Default — no preference. Remove the rule and let macOS schedule the app normally." = "默认——无偏好。移除规则，让 macOS 正常调度应用。";
+"Thermal guard" = "温度保护";
+"At serious or critical thermal state, up to three background apps burning ≥8% CPU are slowed to Eco and restored when the Mac cools." = "当热状态达到严重或危急时，最多三个 CPU 占用 ≥8% 的后台应用会被降为节能，并在 Mac 降温后恢复。";
+"Agent-native rules" = "智能体原生规则";
+"Show agent sessions as rows in this table, with Project and Source columns and the same Eco/Full/Boost/Auto controls as apps." = "在此表中将智能体会话显示为行，带有项目列和来源列，以及与普通应用相同的节能/完整/加速/自动控件。";
+"More in Settings: licence, helper, startup, Nuclear and window behaviour." = "更多设置：许可证、辅助程序、启动、核选项与窗口行为。";
+"Frost overlay" = "冰霜覆盖层";
+"A visual layer over apps that are frozen. Freezing itself always stops the app — the overlay only shows which ones are paused." = "覆盖在已冻结应用上的视觉层。冻结本身总会停止应用——覆盖层只显示哪些应用已暂停。";
+"WHERE THE ICE SHOWS" = "冰层显示位置";
+"WHEN YOU UNFREEZE" = "解冻时";
+"A frozen app cannot be minimised or reopened until it is unfrozen. If its window is minimised, use the frozen list on the MacClosedAwake Dock icon, or Unfreeze here." = "冻结的应用在解冻前无法最小化或重新打开。如果它的窗口已最小化，请使用 MacClosedAwake 的 Dock 图标上的冻结列表，或在此处解冻。";
+
+/* ── WorkloadGuide.swift ───────────────────────────────────────────── */
+
+"Workload shows what is using your Mac, and lets you slow it down or pause it. Nothing here is a benchmark; the numbers come from macOS." = "负载会显示是什么在占用你的 Mac，并让你减慢或暂停它。这里的内容都不是跑分；数字直接来自 macOS。";
+"Memory and CPU" = "内存与 CPU";
+"By RAM puts the biggest memory users on top. By CPU puts the busiest on top. By Eco groups apps by the rule you gave them: Auto, then Eco, then Full, then Default." = "按内存会把占用内存最多的应用排在前面。按 CPU 会把最繁忙的排在前面。按节能会按你设置的规则分组：自动、节能、完整、默认。";
+"Eco, Full, Auto, Default" = "节能、完整、自动、默认";
+"Eco makes an app cooler and easier on the battery. Full is the normal macOS scheduler. Boost adds the highest QoS tiers on top. Auto is Eco in the background and Full when the app is in front. Default removes the rule." = "节能让应用更凉快、更省电。完整是 macOS 的正常调度器。加速在其基础上使用最高 QoS 层级。自动是后台时节能、应用在前台时完整。默认会移除规则。";
+"Freeze pauses, Kill quits" = "冻结是暂停，强制退出是退出";
+"Freeze stops the app and its helpers without closing it. It does not free RAM, and it is reversible. Kill asks the app to quit and force-quits only what refuses. Unsaved work can be lost." = "冻结会停止应用及其辅助进程，但不会关闭它。它不会释放内存，并且可以撤销。强制退出会先请求应用退出，只对拒绝退出的执行强制退出。未保存的工作可能丢失。";
+"Agent rows" = "智能体行";
+"A row marked agent is Claude Code, Codex or OpenCode running in Orca, Terminal or another app. Project is the folder it is working in; Source is the app that launched it. The controls are the same as for any app." = "标记为 agent 的行是运行在 Orca、终端或其他应用中的 Claude Code、Codex 或 OpenCode。项目是它正在工作的文件夹；来源是启动它的应用。控件与普通应用相同。";
+"The ice layer" = "冰层";
+"Frozen apps can show an optional ice overlay. Choose its look and animation in Workload → Settings. Freezing works with the overlay off." = "已冻结的应用可以显示可选的冰霜覆盖层。其外观和动画可在“负载”→“设置”中选择。关闭覆盖层也不影响冻结。";
+"The two Core readings" = "核心列的两类读数";
+"live eco · live full · live partial" = "实时节能 · 实时完整 · 实时部分";
+"What macOS is doing right now." = "macOS 当前正在做什么。";
+"Eco · Full · Auto · Default" = "节能 · 完整 · 自动 · 默认";
+"The rule you set. A badge can differ until the next tick." = "你设置的规则。在下一次刷新前，徽标可能与之不同。";
+"bin · partial stop" = "二进制 · 部分暂停";
+"A bare binary has no app bundle; a partial stop means only some processes are paused." = "裸二进制没有应用包；部分暂停表示只有部分进程被暂停。";
+"Workload gives you an honest look at what your Mac is doing, and a few levers to change it. Nothing here is a benchmark; the numbers are read from the kernel." = "负载让你如实了解 Mac 正在做什么，并提供几个改变它的杠杆。这里的内容都不是跑分；数字直接读取自内核。";
+"Memory & CPU" = "内存与 CPU";
+"Memory is the same phys_footprint Activity Monitor reports, not the smaller RSS number. CPU is a live delta between samples; a lifetime average would make an app that has been idle for an hour look busy forever." = "内存与“活动监视器”报告的 phys_footprint 相同，而不是更小的 RSS 数值。CPU 是两次采样之间的实时差值；若用生命周期平均值，闲置一小时的应用会永远显得繁忙。";
+"The Core column" = "核心列";
+"It has two parts. The badge — live eco, live full, or live partial — is what the kernel is doing right now. “Partial” means the app's helpers have mixed priorities. The buttons are the rule you set:" = "它由两部分组成。徽标——实时节能、实时完整或实时部分——表示内核当前的行为。“部分”表示应用的辅助进程优先级不一致。按钮则是你设置的规则：";
+"Eco" = "节能";
+"Nudges this app and every helper it spawned toward the efficiency cores. Cooler and easier on the battery." = "让此应用及其启动的每个辅助进程偏向能效核心。更凉快，也更省电。";
+"Full" = "完整";
+"Restores the normal macOS scheduler. macOS has no API to pin an app to performance cores, so Full means “not demoted”, not “maximum power”." = "恢复 macOS 的正常调度器。macOS 没有把应用固定到性能核心的 API，因此“完整”意味着“未被降级”，而不是“最大性能”。";
+"Boost" = "加速";
+"Full plus the highest latency and throughput QoS tiers. A stronger hint to the scheduler, still not a P-core pin and not a CPU quota." = "在完整的基础上使用最高延迟与吞吐 QoS 层级。这是对调度器更强的提示，仍不是固定到性能核心，也不是 CPU 配额。";
+"Auto" = "自动";
+"Eco while the app is in the background, Full when it is in front. Part of Pro." = "应用在后台时节能，在前台时完整。属于 Pro。";
+"No preference: remove the rule and let macOS schedule the app normally. The live badge still shows what the kernel is doing." = "无偏好：移除规则，让 macOS 正常调度应用。实时徽标仍会显示内核的行为。";
+"Why some rows say “follows …”" = "为什么有些行显示“跟随 …”";
+"A bare binary such as claude.exe has no app bundle, so it cannot own a bundle rule. It inherits the rule of the app that launched it. Its Core cell shows that app's rule and lets you set it there — that steers the whole terminal session. There are no Full/Eco/Auto buttons on a binary row because a control that targeted only the binary would be a lie." = "像 claude.exe 这样的裸二进制没有应用包，因此不能拥有应用包规则。它会继承启动它的应用的规则。它的核心单元格显示该应用的规则，并允许在那里设置——这会调控整个终端会话。二进制行上没有完整/节能/自动按钮，因为只针对该二进制的控件会是一种假象。";
+"Agent sessions" = "智能体会话";
+"Claude Code, Codex and OpenCode sessions are rows in the same table. Project is the session's working directory; Source is the app that launched it (Orca, Terminal, iTerm, VS Code). Auto means Full while that source app is frontmost, Eco otherwise. A rule can target one session, a project folder or a whole harness." = "Claude Code、Codex 和 OpenCode 会话是同一张表中的行。项目是会话的工作目录；来源是启动它的应用（Orca、终端、iTerm、VS Code）。自动表示该来源应用在前台时完整，否则节能。规则可以针对单个会话、项目文件夹或整个运行框架。";
+"Freeze & Unfreeze" = "冻结与解冻";
+"Freeze pauses the app and every child process it spawned. CPU drops to zero immediately; memory does not — freezing does not hand RAM back. Frozen windows get the optional ice layer and an Unfreeze pill. A frozen app cannot answer its own Dock icon, so recover it from Workload, the MacClosedAwake Dock menu, or the menu bar. Unfreeze resumes the whole tree, and Unfreeze All does every frozen app at once." = "冻结会暂停应用及其启动的每个子进程。CPU 会立刻降为零；内存不会——冻结不会把内存还回去。已冻结的窗口会显示可选的冰层和解冻胶囊按钮。冻结的应用无法响应自己的 Dock 图标，因此请从负载、MacClosedAwake 的 Dock 菜单或菜单栏恢复它。解冻会恢复整个进程树，“全部解冻”会一次解冻所有已冻结的应用。";
+"A gentler force quit: the app is asked to quit first, and only force-quit if it is still there after two seconds. Unsaved work can be lost. This is the only destructive button in Workload." = "更温和的强制退出：先请求应用退出，只有两秒后仍在运行才强制结束。未保存的工作可能丢失。这是负载中唯一的破坏性按钮。";
+"The ice overlay" = "冰层覆盖";
+"Choose Off, Frost, Edge or Glass; whether it appears only on the frontmost app or stays on the visible part of a background app; and Melt, Fade or None for the unfreeze animation — all in Workload → Settings. Freezing works even with the overlay off." = "可选择关闭、冰霜、边缘或玻璃；是只显示在最前台的应用上，还是保留在后台应用的可见部分；以及解冻动画为融化、淡出或无——全部位于“负载”→“设置”。即使关闭覆盖层，冻结仍然有效。";
+"What the numbers and buttons mean" = "这些数字和按钮的含义";
+"Done" = "完成";
+"Freeze is reversible. Kill is the only destructive action." = "冻结可撤销。强制退出是唯一的破坏性操作。";
+
+/* ── SettingsTab.swift ─────────────────────────────────────────────── */
+
+"Turn off Agent-native rules?" = "要关闭智能体原生规则吗？";
+"Turn Off and Restore Defaults" = "关闭并恢复默认设置";
+"Every agent session immediately returns to the normal macOS scheduler. Saved project and harness rules stay on disk; turning the setting back on applies them again." = "每个智能体会话都会立即回到 macOS 的正常调度器。已保存的项目和运行框架规则仍保留在磁盘上；重新开启此设置后会再次应用。";
+"Every agent session returns to the normal macOS scheduler immediately. Saved project and harness rules stay on disk for next time." = "每个智能体会话都会立即回到 macOS 的正常调度器。已保存的项目和运行框架规则仍保留在磁盘上，供下次使用。";
+"Restart this Mac?" = "要重新启动这台 Mac 吗？";
+"Shut down this Mac?" = "要关闭这台 Mac 吗？";
+"Restart" = "重新启动";
+"Shut Down" = "关机";
+"Nuclear quits every user app, force-quits stragglers after five seconds, then shuts down or restarts. Unsaved work can be lost. It restores sleep and unfreezes frozen apps first." = "核选项会退出所有用户应用，五秒后强制退出仍滞留的应用，然后关机或重新启动。未保存的工作可能丢失。它会先恢复睡眠并解冻已冻结的应用。";
+"Licence" = "许可证";
+"Pro activated" = "Pro 已激活";
+"Deactivate" = "停用";
+"Every install includes 3 months of Pro. No card required." = "每次安装都包含 3 个月 Pro，无需信用卡。";
+"Your 3-month Pro trial has ended. Activate a code to keep Auto and unlimited rules." = "3 个月 Pro 试用已结束。激活代码即可继续使用自动规则和不限数量的规则。";
+"MCA-… activation code" = "MCA-… 激活码";
+"Activate" = "激活";
+"Manual Eco / Full rules" = "手动节能/完整规则";
+"5 apps" = "5 个应用";
+"Unlimited" = "不限数量";
+"Auto rule (Eco unless frontmost)" = "自动规则（非前台时节能）";
+"Included" = "已包含";
+"Timer, Forever, memory panel, disk scan" = "计时器、永久、内存面板、磁盘扫描";
+"Thermal guard and battery protection" = "温度保护与电池保护";
+"Deactivate Pro on this Mac?" = "要在此 Mac 上停用 Pro 吗？";
+"Auto rules and rules beyond the free limit stop being enforced. You need the activation code again to re-enable Pro." = "自动规则和超出免费上限的规则将不再执行。你需要再次输入激活码才能重新启用 Pro。";
+"Privileged helper" = "特权辅助程序";
+"Helper running" = "辅助程序运行中";
+"Helper not reachable" = "辅助程序无法连接";
+"The helper owns the one privileged call: sudo pmset disablesleep. Installing it asks for an administrator password once and writes a validated sudoers rule." = "辅助程序负责唯一一项特权调用：sudo pmset disablesleep。安装时会要求输入一次管理员密码，并写入一条经过校验的 sudoers 规则。";
+"Install / Repair" = "安装/修复";
+"Restore dashboard size and position" = "恢复仪表盘大小和位置";
+"Saved in config.json on every move or resize." = "每次移动或调整大小时保存到 config.json。";
+"Language & style" = "语言与风格";
+"Language" = "语言";
+"The app follows macOS by default. A chosen language applies after the next launch." = "应用默认跟随 macOS。所选语言会在下次启动后生效。";
+"Explanation style" = "说明风格";
+"Setup" = "设置向导";
+"Language, helper install, a short tour and the Pro trial." = "语言、辅助程序安装、简短导览和 Pro 试用。";
+"Run Setup Again" = "再次运行设置向导";
+"Visibility and animation are configured in Workload → Settings." = "可见性和动画在“负载”→“设置”中配置。";
+"Control Claude Code, Codex and OpenCode sessions" = "控制 Claude Code、Codex 和 OpenCode 会话";
+"Adds an Agent sessions section to Workload. A rule targets one session, a project folder, or a whole harness. Agents can declare their own Eco/Full budget with mca_declare_workload." = "在负载中增加“智能体会话”区域。规则可针对单个会话、项目文件夹或整个运行框架。智能体可通过 mca_declare_workload 声明自己的节能/完整预算。";
+"Agent-native rules are part of Pro." = "智能体原生规则属于 Pro。";
+"Nuclear" = "核选项";
+"Quits every user app, force-quits stragglers after five seconds, then powers off or restarts. Unfreezes frozen apps and restores sleep first, so an unsaved-work prompt is never silently skipped." = "退出所有用户应用，五秒后强制退出仍滞留的应用，然后关机或重新启动。会先解冻已冻结的应用并恢复睡眠，因此不会静默跳过未保存工作的提示。";
+"Passwordless shutdown ready" = "免密码关机已就绪";
+"First press asks for an administrator password once" = "首次按下会要求输入一次管理员密码";
+"Shut Down…" = "关机…";
+"Restart…" = "重新启动…";
+"Native 2.0 · SwiftUI + libproc · no Electron" = "原生 2.0 · SwiftUI + libproc · 不含 Electron";
+"README" = "README";
+
+/* ── SetupView.swift ───────────────────────────────────────────────── */
+
+"Welcome to MacClosedAwake" = "欢迎使用 MacClosedAwake";
+"A minute of setup. Everything can be changed later." = "一分钟完成设置，之后随时可以更改。";
+"Skip" = "跳过";
+"Back" = "返回";
+"Start Using MacClosedAwake" = "开始使用 MacClosedAwake";
+"Continue" = "继续";
+"First, how should the app talk to you?" = "首先，应用该用什么方式和你交流？";
+"The app follows macOS unless you choose otherwise. A new choice applies the next time the app launches." = "除非另行选择，应用会跟随 macOS。新的选择会在下次启动应用后生效。";
+"Simple keeps labels short and uses a legend. Technical explains the scheduler and the kernel readings." = "简单模式保持标签简短并使用图例。技术模式会解释调度器和内核读数。";
+"One privileged helper" = "一个特权辅助程序";
+"macOS only lets a root-owned helper turn sleep off. Installing it asks for an administrator password once and writes a narrow sudoers rule for `pmset` and `shutdown`." = "macOS 只允许由 root 拥有的辅助程序关闭睡眠。安装时会要求输入一次管理员密码，并为 `pmset` 和 `shutdown` 写入一条范围很窄的 sudoers 规则。";
+"Helper is running" = "辅助程序正在运行";
+"Helper is not installed yet" = "辅助程序尚未安装";
+"Without it, starting a session cannot change sleep. The timer, Workload and Disk still work." = "没有它，开始时段无法改变睡眠设置。计时器、负载和磁盘仍可使用。";
+"Reinstall" = "重新安装";
+"Install" = "安装";
+"You can install it later from Settings → Privileged helper." = "稍后可在“设置”→“特权辅助程序”中安装。";
+"The four things this app does" = "这个应用做的四件事";
+"Keep the Mac awake with the lid closed for 30 minutes, 1 hour, or forever. Restore Sleep is the only action that gives sleep back." = "合盖也能让 Mac 保持唤醒 30 分钟、1 小时或永久。“恢复睡眠”是唯一把睡眠还回去的操作。";
+"One table for RAM, CPU, Eco/Full, freeze and kill — plus the agent sessions Orca and your terminal spawn." = "一张表管理内存、CPU、节能/完整、冻结和强制退出——还包括 Orca 和终端启动的智能体会话。";
+"For a Mac in a bag: watch heat, slow or pause the heaviest apps, and restore sleep at critical temperatures." = "适用于包里的 Mac：监测温度，减慢或暂停最耗资源的应用，并在温度危急时恢复睡眠。";
+"Focus & Disk" = "专注与磁盘";
+"Hide or block distracting apps, vault the bundle, and see what rebuildable caches are using disk space." = "隐藏或拦截分心的应用，把应用包移入保管库，并查看可重建缓存占用了多少磁盘空间。";
+"The ? button in Workload opens a guide written for the style you chose." = "负载中的 ? 按钮会打开按你所选风格编写的指南。";
+"Your first three months are Pro" = "前三个月是 Pro";
+"The trial starts automatically on this Mac. No card, no account, no licence check." = "试用会在此 Mac 上自动开始。无需信用卡、账户或许可证检查。";
+"Unlimited Eco/Full rules" = "不限数量的节能/完整规则";
+"The free tier keeps five apps." = "免费版保留五个应用。";
+"Eco in the background, Full when the app is in front." = "后台时节能，应用在前台时完整。";
+"Rules for one session, a project folder, or a whole harness." = "针对单个会话、项目文件夹或整个运行框架的规则。";
+"Everything else" = "其他所有功能";
+"Timer, Backpack Mode, Workload, Focus, Disk and Sleep blockers." = "计时器、背包模式、负载、专注、磁盘和睡眠阻止。";
+"Unlock Pro now" = "立即解锁 Pro";
+"You can keep using the free tier after the trial." = "试用结束后仍可继续使用免费版。";
+
+/* ── BackpackSettingsView.swift ────────────────────────────────────── */
+
+"What happens while the lid is closed and the Mac stays awake" = "合盖且 Mac 保持唤醒时会发生什么";
+"When to act" = "何时采取行动";
+"The Mac reports a temperature sensor; the guard uses it." = "Mac 报告了温度传感器，保护功能会使用它。";
+"No numeric sensor is readable right now, so the guard follows macOS thermal pressure instead. The threshold below is used when a sensor is available." = "目前无法读取数值传感器，因此保护功能改为依据 macOS 的热压力。有传感器可用时，将使用下方阈值。";
+"Temperature" = "温度";
+"System-wide CPU busy, including hidden system work. A Mac in a bag usually fails to cool because one or two apps keep every core warm." = "全系统 CPU 占用，包括隐藏的系统工作。包里的 Mac 通常散热不佳，是因为一两个应用让每个核心都保持发热。";
+"Preset" = "预设";
+"Use preset" = "使用预设";
+"What it may do" = "可以做什么";
+"Lower scheduler priority" = "降低调度优先级";
+"Slows the app without pausing it. Reversible and safe." = "减慢应用但不暂停它。可逆且安全。";
+"Pause apps" = "暂停应用";
+"Freezes the chosen apps. This is what stops the heat fastest." = "冻结所选应用。这是最快止住发热的方式。";
+"Restore sleep" = "恢复睡眠";
+"At critical heat, ends the keep-awake session so the Mac can cool. Recommended." = "温度危急时结束保持唤醒状态，让 Mac 降温。推荐。";
+"Which apps first" = "哪些应用优先";
+"Add to my list" = "添加到我的列表";
+"Exceptions" = "例外";
+"Whitelist apps are never slowed or paused. Blacklist apps are paused first. macOS system services are always protected and cannot be added." = "白名单应用绝不会被减慢或暂停。黑名单应用会最先被暂停。macOS 系统服务始终受保护，无法添加。";
+"Never touch" = "绝不触碰";
+"Pause first" = "优先暂停";
+"None" = "无";
+"Add app" = "添加应用";
+"Backpack Mode never touches macOS system services, Apple background agents, or this app." = "背包模式绝不会触碰 macOS 系统服务、Apple 后台代理或本应用。";
+
+/* ── PopoverView.swift ─────────────────────────────────────────────── */
+
+"30m" = "30 分钟";
+"1h" = "1 小时";
+"2h" = "2 小时";
+"4h" = "4 小时";
+"∞ Forever" = "∞ 永久";
+"Restore" = "恢复";
+"Screen stays on while sleep is disabled" = "停用睡眠期间屏幕保持常亮";
+"System Settings → Battery" = "系统设置 → 电池";
+"Right-click the MacClosedAwake Dock icon for the same list." = "右键点按 MacClosedAwake 的 Dock 图标可看到同一列表。";
+"Open Dashboard" = "打开仪表盘";
+"Quit MacClosedAwake" = "退出 MacClosedAwake";
+"ready" = "就绪";
+"forever" = "永久";
+"left" = "剩余";
+
+/* ── FocusTab.swift ────────────────────────────────────────────────── */
+
+"Hide sends an app away with no challenge. Block adds the math / wait / typing challenge. Vault moves only the .app bundle — your documents, settings and app data stay where they are." = "隐藏会直接收起应用，不设验证。拦截会增加数学 / 等待 / 打字验证。保管库只移动 .app 应用包——你的文稿、设置和应用数据都留在原处。";
+"Focus active" = "专注已启用";
+"Not running" = "未运行";
+"Session" = "会话";
+"Stop Session" = "停止会话";
+"Stops the timer. Blocked apps stay blocked." = "停止计时。被拦截的应用仍保持拦截。";
+"The timed session has ended." = "定时会话已结束。";
+"Hidden apps disappear whenever they open; blocked apps ask for a challenge. Start a session only if you also want a focus timer; quitting MacClosedAwake keeps the rules." = "隐藏的应用每次打开都会消失；被拦截的应用会要求验证。只有在你还需要专注计时时才需要开始会话；退出 MacClosedAwake 后规则仍然保留。";
+"No apps are managed yet. Press Hide or Block on an app below; Hide needs no challenge." = "还没有管理任何应用。在下方对某个应用点按“隐藏”或“拦截”；隐藏不需要验证。";
+"Until stopped" = "直到停止";
+"Until you stop it" = "直到你停止";
+"Search apps or bundle IDs" = "搜索应用或 Bundle ID";
+"Rescan installed apps" = "重新扫描已安装应用";
+"Scanning installed apps…" = "正在扫描已安装应用…";
+"Status" = "状态";
+"Mode" = "模式";
+"running" = "运行中";
+"Off" = "关闭";
+"Hide" = "隐藏";
+"Block" = "拦截";
+"Vault unavailable" = "保管库不可用";
+"Vault" = "保管库";
+"Move only the .app bundle; your documents and settings stay" = "只移动 .app 应用包；你的文稿和设置留在原处";
+"Block only" = "仅拦截";
+"Restore…" = "恢复…";
+"Vault moves only the .app bundle. Your documents, settings and app data stay where they are; Restore moves the bundle back and registers it with Launch Services again." = "保管库只移动 .app 应用包。你的文稿、设置和应用数据留在原处；“恢复”会把应用包移回，并重新向 Launch Services 注册。";
+"Challenge & grace" = "验证与宽限";
+"Challenge" = "验证";
+"Grace after passing" = "通过后的宽限";
+"Passing the challenge grants the app a grace window. When it expires the shield blocks it again." = "通过验证后会给应用一段宽限时间。到期后防护会再次拦截它。";
+"Friction, not a lock. Blocking works while MacClosedAwake is running." = "制造摩擦，而非上锁。只有在 MacClosedAwake 运行时拦截才有效。";
+
+/* ── DiskTab.swift ─────────────────────────────────────────────────── */
+
+"Cleanup candidates" = "可清理项";
+"Rescan" = "重新扫描";
+"Only rebuildable caches are deleted by this app. Chat history, models, VM disks and app profiles stay read-only: the Finder button opens them so you can decide yourself." = "本应用只删除可重建的缓存。聊天记录、模型、虚拟机磁盘和应用配置保持只读：“访达”按钮会打开它们，由你自己决定。";
+"Purge disk buffer cache?" = "要清空磁盘缓冲区缓存吗？";
+"Purge" = "清空";
+"macOS asks for an administrator password once. purge empties the disk buffer cache; it does not touch anonymous memory or swap, and it does not make apps use less RAM." = "macOS 会要求输入一次管理员密码。purge 会清空磁盘缓冲区缓存；它不会动匿名内存或交换空间，也不会让应用少用内存。";
+"Waiting for the first system sample…" = "正在等待第一次系统采样…";
+"Scanning…" = "正在扫描…";
+"No candidates found." = "未找到可清理项。";
+"Show in Finder" = "在访达中显示";
+"Confirm" = "确认";
+"Delete" = "删除";
+"open only" = "仅可打开";
+"Purge disk buffer cache" = "清空磁盘缓冲区缓存";
+"Runs /usr/sbin/purge with one administrator prompt. It does not free app memory; macOS has no API for that." = "通过一次管理员授权运行 /usr/sbin/purge。它不会释放应用内存；macOS 没有这样的 API。";
+"Purge…" = "清空…";
+"Free space is below 80% of installed RAM. A hibernation image may not fit; free some space before a long lid-closed session." = "可用空间低于已安装内存的 80%。休眠镜像可能放不下；在长时间合盖使用前请先腾出一些空间。";
+
+/* ── SleepBlockersTab.swift ────────────────────────────────────────── */
+
+"Refresh" = "刷新";
+"An assertion belongs to the process that took it. macOS offers no API to release someone else's assertion, so this list is strictly read-only except for asking the holder to stop. System daemons are labelled and never actioned." = "断言属于发起它的进程。macOS 没有释放他人断言的 API，因此此列表严格只读，只能请求持有者停止。系统守护进程会被标注，且绝不会被操作。";
+"Stop blocker?" = "要停止阻止程序吗？";
+"Stop caffeinate?" = "要停止 caffeinate 吗？";
+"Stop" = "停止";
+"Quit" = "退出";
+"Process" = "进程";
+"Held" = "持有";
+"No process is blocking sleep." = "没有进程在阻止睡眠。";
+"system" = "系统";
+"Sends SIGTERM to caffeinate. It cannot refuse, but any process that relied on it may let the Mac sleep." = "向 caffeinate 发送 SIGTERM。它无法拒绝，但任何依赖它的进程可能会让 Mac 进入睡眠。";
+
+/* ── Dynamic enum titles and Backpack/Setup additions ─────────────── */
+
+"By RAM" = "按内存";
+"By CPU" = "按 CPU";
+"By Eco" = "按节能规则";
+"Lenient" = "宽松";
+"Moderate" = "适中";
+"Aggressive" = "激进";
+"System" = "跟随系统";
+"English" = "英语";
+"简体中文" = "简体中文";
+"Simple" = "简单";
+"Technical" = "技术";
+"Front only" = "仅前台";
+"All windows" = "所有窗口";
+"Melt" = "融化";
+"Fade" = "淡出";
+"Frost" = "冰霜";
+"Edge" = "冰边";
+"Glass" = "玻璃";
+"Sleep normal" = "正常睡眠";
+"Pause apps automatically" = "自动暂停应用";
+"Pause apps (experimental)" = "暂停应用（实验性）";
+"Only while the lid is closed" = "仅在合盖时";
+"Leave apps alone after I unfreeze" = "解冻后暂时不要再次冻结";
+
+/* ── Status strings ────────────────────────────────────────────────── */
+
+"Awake forever" = "永久保持唤醒";
+"Sleep returns when the timer ends" = "倒计时结束后恢复睡眠";
+"Lid close sleeps normally" = "合盖后正常睡眠";
+"Sleep is disabled until you restore it" = "睡眠已关闭，直到你恢复";
+"EXPERIMENTAL" = "实验性";
+"For a Mac in a bag: while the lid is closed, it lowers priority on the heaviest apps. Auto-pause is experimental — a paused app can take seconds to wake, so lower priority is the safe default." = "给装在包里的 Mac 使用：合盖时降低最耗资源应用的调度优先级。自动暂停是实验性功能——被暂停的大应用可能需要几秒才能恢复响应，因此默认只降低优先级。";

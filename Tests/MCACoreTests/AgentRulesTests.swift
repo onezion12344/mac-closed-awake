@@ -530,7 +530,7 @@ struct AgentRulePersistenceTests {
         )
     }
 
-    @Test("Loading drops session targets, auto modes, and duplicates")
+    @Test("Loading drops session targets, invalid modes, and duplicates but keeps Auto")
     func documentLoading() throws {
         let dir = agentTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -551,9 +551,12 @@ struct AgentRulePersistenceTests {
         try JSONSerialization.data(withJSONObject: json).write(to: url)
 
         let document = AgentRuleDocument.load(from: url)
-        #expect(document.rules.count == 2)
+        #expect(document.rules.count == 3)
         #expect(document.rules.contains {
             $0.target == "project" && $0.value == "/repo/a" && $0.mode == .eco
+        })
+        #expect(document.rules.contains {
+            $0.target == "harness" && $0.value == "claude" && $0.mode == .auto
         })
         let codex = document.rules.first { $0.target == "harness" && $0.value == "codex" }
         #expect(codex?.mode == .eco)
@@ -565,7 +568,7 @@ struct AgentRulePersistenceTests {
 @Suite("Agent rule gating")
 @MainActor
 struct AgentRuleGatingTests {
-    @Test("Manual rules are Pro-only, and Auto is not implemented in this slice")
+    @Test("Manual rules are Pro-only; Auto is accepted and resolves per session")
     func proGating() async throws {
         let dir = agentTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -586,8 +589,10 @@ struct AgentRuleGatingTests {
         #expect(runner.calls.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: store.rulesURL.path))
 
-        // Auto needs a frontmost-window notion; it is a follow-up slice.
-        #expect(await store.set(target: project, mode: .auto, isPro: true) == .invalid)
+        // Auto is resolved by the store: Full when the source app is
+        // frontmost, Eco otherwise. A launchd session has no source app, so
+        // this fixture resolves to Eco.
+        #expect(await store.set(target: project, mode: .auto, isPro: true) == .ok(.auto))
         #expect(await store.set(target: .project(""), mode: .eco, isPro: true) == .invalid)
         #expect(await store.set(target: .project("   "), mode: .eco, isPro: true) == .invalid)
         #expect(await store.set(target: .harness("unknown"), mode: .eco, isPro: true) == .invalid)

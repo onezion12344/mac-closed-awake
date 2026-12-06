@@ -7,28 +7,13 @@ import SwiftUI
 /// to switch to, and no parallel list of the same apps.
 struct WorkloadTab: View {
     @EnvironmentObject private var state: AppState
-    @State private var sort: SortMode = .memory
+    @State private var sort: WorkloadSort = .ram
     @State private var query = ""
-    @State private var ruleFilter: RuleFilter = .all
     @State private var pendingAction: PendingAction?
     @State private var tableWidth: CGFloat = 0
-
-    private enum SortMode: String, CaseIterable {
-        case memory = "By memory"
-        case cpu = "By CPU"
-    }
-
-    /// Filters on the assigned rule, not the live kernel badge: the question
-    /// is "which apps did I put on Eco", not "which happen to be low today".
-    private enum RuleFilter: String, CaseIterable, Identifiable {
-        case all = "All"
-        case eco = "Eco"
-        case full = "Full"
-        case auto = "Auto"
-        case noPreference = "Default"
-
-        var id: String { rawValue }
-    }
+    /// Per-session scope for an agent rule. The default is "this session"; a
+    /// project or harness choice lasts as long as the row does.
+    @State private var agentScopes: [String: AgentRuleTarget] = [:]
 
     /// One alert for both destructive actions. Two `.alert` modifiers on the
     /// same view are not reliably presented together on macOS.
@@ -71,6 +56,11 @@ struct WorkloadTab: View {
         let rule: RuleMode?
         let locked: Bool
         let sample: SampledApp?
+        /// Set only for an agent-session row. The same table renders both so
+        /// the owner does not have to learn a second set of controls.
+        var agent: AgentSession? = nil
+        var project: String? = nil
+        var source: String? = nil
     }
 
     /// At the 640 pt window minimum the content column is only ~395 pt wide.
@@ -82,9 +72,19 @@ struct WorkloadTab: View {
     /// into a menu.
     private var showsCoreSegments: Bool { tableWidth >= 600 }
     private var compactColumns: Bool { tableWidth < 500 }
+    /// Project and Source are real columns on a wide window and fold into the
+    /// subtitle at the 640 pt minimum. The table must never squeeze the action
+    /// buttons off screen to show metadata.
+    private var showsAgentColumns: Bool {
+        tableWidth >= 960
+            && state.config.agentNativeRules
+            && !state.agentRulesState.sessions.isEmpty
+    }
+    private var projectWidth: CGFloat { 118 }
+    private var sourceWidth: CGFloat { 92 }
     private var memoryWidth: CGFloat { compactColumns ? 58 : 74 }
     private var cpuWidth: CGFloat { compactColumns ? 40 : 50 }
-    private var coreWidth: CGFloat { showsCoreSegments ? 190 : 92 }
+    private var coreWidth: CGFloat { showsCoreSegments ? 226 : 92 }
     private var actionsWidth: CGFloat { compactColumns ? 98 : 124 }
     private var primaryActionWidth: CGFloat { compactColumns ? 60 : 76 }
     private var killActionWidth: CGFloat { compactColumns ? 34 : 44 }
@@ -178,7 +178,59 @@ struct WorkloadTab: View {
             )
         }
 
-        return Array(byBundle.values) + binaries
+        // Agent sessions live in the same table as apps. Orca, Terminal and
+        // iTerm spawn them, so "Source" and "Project" are columns, not a
+        // second section with a second set of controls.
+        var agentRows: [Row] = []
+        if state.config.agentNativeRules {
+            let totalRAM = state.memory?.system.totalRAMMB ?? 0
+            for sessionRow in state.agentRulesState.sessions {
+                let session = sessionRow.session
+                let live = state.memory?.apps.first {
+                    !Set($0.pids).isDisjoint(with: session.pids)
+                }
+                let percent = totalRAM > 0
+                    ? (Double(session.memoryMB) / Double(totalRAM) * 1000).rounded() / 10
+                    : 0
+                let display = "\(session.harness.displayName) · \(session.projectName)"
+                let stopped = state.frozenNames.contains(display)
+                let sample = SampledApp(
+                    name: display,
+                    kind: "bin",
+                    memMB: session.memoryMB,
+                    memPercent: percent,
+                    cpu: 0,
+                    processCount: session.pids.count,
+                    pids: session.pids,
+                    frozen: stopped || (live?.frozen ?? false),
+                    partial: live?.partial ?? false,
+                    core: live?.core ?? "unknown"
+                )
+                agentRows.append(Row(
+                    id: "agent:\(session.id)",
+                    name: session.harness.displayName,
+                    kind: "agent",
+                    bundleId: nil,
+                    running: true,
+                    memMB: session.memoryMB,
+                    memPercent: percent,
+                    cpu: nil,
+                    processCount: session.pids.count,
+                    liveCore: live?.core,
+                    frozen: stopped || (live?.frozen ?? false),
+                    partial: live?.partial ?? false,
+                    origins: [],
+                    rule: sessionRow.match?.mode,
+                    locked: !state.isPro,
+                    sample: sample,
+                    agent: session,
+                    project: session.projectName,
+                    source: session.sourceName
+                ))
+            }
+        }
+
+        return Array(byBundle.values) + binaries + agentRows
     }
 
     private var rows: [Row] {
@@ -187,28 +239,18 @@ struct WorkloadTab: View {
             result = result.filter {
                 $0.name.localizedCaseInsensitiveContains(query)
                     || ($0.bundleId?.localizedCaseInsensitiveContains(query) ?? false)
+                    || ($0.project?.localizedCaseInsensitiveContains(query) ?? false)
+                    || ($0.source?.localizedCaseInsensitiveContains(query) ?? false)
             }
         }
-        switch ruleFilter {
-        case .all: break
-        case .eco: result = result.filter { $0.rule == .eco }
-        case .full: result = result.filter { $0.rule == .full }
-        case .auto: result = result.filter { $0.rule == .auto }
-        case .noPreference: result = result.filter { $0.rule == nil }
-        }
-        return result.sorted {
-            switch sort {
-            case .memory:
-                let left = $0.memMB ?? -1
-                let right = $1.memMB ?? -1
-                if left != right { return left > right }
-            case .cpu:
-                let left = $0.cpu ?? -1
-                let right = $1.cpu ?? -1
-                if left != right { return left > right }
-            }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
+        return WorkloadOrdering.sorted(
+            result,
+            by: sort,
+            name: { $0.name },
+            memoryMB: { $0.memMB },
+            cpu: { $0.cpu },
+            rule: { $0.rule }
+        )
     }
 
     var body: some View {
@@ -226,9 +268,6 @@ struct WorkloadTab: View {
                         .foregroundStyle(Theme.muted)
                 }
                 table
-                if state.config.agentNativeRules {
-                    AgentSessionsSection()
-                }
                 helpCard
             }
             .padding(20)
@@ -280,7 +319,7 @@ struct WorkloadTab: View {
         } message: { action in
             switch action {
             case .freeze(let app):
-                Text("Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen; Unfreeze resumes the whole tree.")
+                Text("Freeze is experimental for large GUI apps. Every process in \(app.name) — including child processes such as shells and helpers — gets SIGSTOP. An app that holds a shared resource can wedge while frozen, and a big app can take seconds to wake. Unfreeze resumes the whole tree; if it stays unresponsive, use Kill.")
             case .kill(let app):
                 Text("Sends SIGTERM first so \(app.name) can quit cleanly, then SIGKILLs anything still running after two seconds. Unsaved work can be lost.")
             }
@@ -355,16 +394,16 @@ struct WorkloadTab: View {
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 LiquidSegmentedControl(
-                    options: SortMode.allCases,
+                    options: WorkloadSort.allCases,
                     selection: $sort,
-                    title: { $0.rawValue }
+                    title: { $0.title }
                 )
-                .frame(maxWidth: 230)
+                .frame(maxWidth: 260)
 
-                TextField("Search apps or bundle IDs", text: $query)
+                TextField("Search apps, bundle IDs, projects or sources", text: $query)
                     .textFieldStyle(.plain)
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 10)
@@ -372,7 +411,7 @@ struct WorkloadTab: View {
                     .background {
                         LiquidGlassPanel(cornerRadius: 9, tint: Theme.surface)
                     }
-                    .frame(maxWidth: 240)
+                    .frame(maxWidth: 280)
 
                 Spacer(minLength: 0)
 
@@ -385,20 +424,10 @@ struct WorkloadTab: View {
                 .help("Refresh sample")
                 .accessibilityLabel("Refresh workload sample")
             }
-
-            HStack(spacing: 8) {
-                Text("Core rule")
-                    .font(Theme.label(10))
-                    .foregroundStyle(Theme.muted)
-                LiquidSegmentedControl(
-                    options: RuleFilter.allCases,
-                    selection: $ruleFilter,
-                    title: { $0.rawValue },
-                    compact: true
-                )
-                .frame(maxWidth: 390)
-                Spacer(minLength: 0)
-            }
+            Text("Full restores the normal macOS scheduler. Boost also asks for the highest latency and throughput QoS tiers; it is a stronger hint, not a P-core pin.")
+                .font(Theme.label(9))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -408,6 +437,10 @@ struct WorkloadTab: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("App").frame(maxWidth: .infinity, alignment: .leading)
+                if showsAgentColumns {
+                    Text("Project").frame(width: projectWidth, alignment: .leading)
+                    Text("Source").frame(width: sourceWidth, alignment: .leading)
+                }
                 Text("Memory").frame(width: memoryWidth, alignment: .trailing)
                 Text("CPU").frame(width: cpuWidth, alignment: .trailing)
                 if showsProcessCount {
@@ -417,7 +450,7 @@ struct WorkloadTab: View {
                     Text("Core")
                     Image(systemName: "info.circle")
                         .font(.system(size: 8))
-                        .help("Badge = what macOS is doing. Buttons = the rule you set. A bare binary follows its launcher app.")
+                        .help("Badge = what macOS is doing. Buttons = the rule you set. Full restores the default scheduler; Boost also asks for the highest latency and throughput QoS tiers. A bare binary follows its launcher app.")
                 }
                 .frame(width: coreWidth, alignment: .trailing)
                 Text("").frame(width: actionsWidth)
@@ -469,11 +502,19 @@ struct WorkloadTab: View {
                         Text("bin")
                             .font(Theme.label(9))
                             .foregroundStyle(Theme.muted)
+                            .fixedSize()
+                    }
+                    if row.kind == "agent" {
+                        Text("agent")
+                            .font(Theme.label(9))
+                            .foregroundStyle(Theme.teal)
+                            .fixedSize()
                     }
                     if !row.running {
                         Text("not running")
                             .font(Theme.label(8))
                             .foregroundStyle(Theme.muted)
+                            .fixedSize()
                     }
                     if row.locked {
                         Text("LOCKED")
@@ -483,6 +524,7 @@ struct WorkloadTab: View {
                             .padding(.vertical, 1)
                             .background(Theme.gold.opacity(0.15))
                             .clipShape(Capsule())
+                            .fixedSize()
                     }
                     if row.frozen {
                         Text("FROZEN")
@@ -492,21 +534,38 @@ struct WorkloadTab: View {
                             .padding(.vertical, 1)
                             .background(Theme.gold.opacity(0.15))
                             .clipShape(Capsule())
+                            .fixedSize()
                     }
                     if row.partial {
                         Text("partial stop")
                             .font(Theme.label(8, weight: .medium))
                             .foregroundStyle(Theme.orange)
+                            .fixedSize()
                     }
                 }
-                Text(row.bundleId ?? (row.kind == "bin" ? originSummary(row) : ""))
+                Text(rowSubtitle(row))
                     .font(Theme.label(9))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(row.kind == "bin" ? originDetail(row) : (row.bundleId ?? ""))
+                    .help(rowSubtitleHelp(row))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if showsAgentColumns {
+                Text(row.project ?? "—")
+                    .font(Theme.label(9))
+                    .foregroundStyle(row.project == nil ? Theme.muted.opacity(0.5) : Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(width: projectWidth, alignment: .leading)
+                Text(row.source ?? "—")
+                    .font(Theme.label(9))
+                    .foregroundStyle(row.source == nil ? Theme.muted.opacity(0.5) : Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: sourceWidth, alignment: .leading)
+            }
 
             memoryCell(row)
             cpuCell(row)
@@ -528,6 +587,22 @@ struct WorkloadTab: View {
                 }
                 Button("Kill…") { pendingAction = .kill(app) }
             }
+            if let agent = row.agent {
+                Divider()
+                Menu("Agent rule scope") {
+                    Button("This session") {
+                        agentScopes[agent.id] = .session(agent.id)
+                    }
+                    Button("This project") {
+                        agentScopes[agent.id] = .project(agent.projectPath)
+                    }
+                    .disabled(agent.projectPath.isEmpty)
+                    Button("All \(agent.harness.displayName)") {
+                        agentScopes[agent.id] = .harness(agent.harness.rawValue)
+                    }
+                }
+                Text("Current: \(agentScopeLabel(agentScope(for: agent), harness: agent.harness))")
+            }
         }
     }
 
@@ -544,7 +619,9 @@ struct WorkloadTab: View {
                 .fixedSize()
                 .help("What the kernel says right now. “partial” means the app's helpers have mixed priorities.")
 
-            if let bundleId = row.bundleId {
+            if let agent = row.agent {
+                agentModeControl(row: row, session: agent)
+            } else if let bundleId = row.bundleId {
                 if showsCoreSegments {
                     HStack(spacing: 3) {
                         if row.locked, row.rule != nil {
@@ -599,7 +676,7 @@ struct WorkloadTab: View {
                     if row.rule == mode {
                         Label(mode.rawValue.capitalized, systemImage: "checkmark")
                     } else {
-                        Text(mode.rawValue.capitalized)
+                        Text(LocalizedStringKey(mode.rawValue.capitalized))
                     }
                 }
             }
@@ -615,7 +692,7 @@ struct WorkloadTab: View {
             }
         } label: {
             HStack(spacing: 3) {
-                Text(row.rule?.rawValue.capitalized ?? "Default")
+                Text(LocalizedStringKey(row.rule?.rawValue.capitalized ?? "Default"))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7, weight: .bold))
             }
@@ -668,7 +745,7 @@ struct WorkloadTab: View {
                     if current == mode {
                         Label(mode.rawValue.capitalized, systemImage: "checkmark")
                     } else {
-                        Text(mode.rawValue.capitalized)
+                        Text(LocalizedStringKey(mode.rawValue.capitalized))
                     }
                 }
             }
@@ -728,6 +805,15 @@ struct WorkloadTab: View {
         return x == y || x.hasPrefix(y) || y.hasPrefix(x)
     }
 
+    private var helpCopy: String {
+        switch state.config.uiStyle {
+        case .friendly:
+            return "The badge says what macOS is doing; the buttons say what you asked for. Freeze pauses an app without closing it, and Kill quits it. A row marked agent is a Claude Code, Codex or OpenCode session; Project is its folder and Source is the app that launched it. Open the ? guide for a picture-and-legend version."
+        case .technical:
+            return "The Core column has two parts: the badge is what macOS is doing right now, the buttons are the rule you set. A row that says “follows Orca” is a bare binary — it inherits the rule of the app that launched it. Agent rows are terminal sessions with a Project and a Source app; Auto follows the source app being frontmost. Freeze pauses CPU, not memory. Kill is the only destructive action."
+        }
+    }
+
     /// Plain-language explanation for the three rule buttons. Tooltips are
     /// the first place a user looks; the full guide is behind the ? button.
     private func ruleHelp(_ mode: RuleMode) -> String {
@@ -736,6 +822,8 @@ struct WorkloadTab: View {
             return "Eco — bias this app and its helpers to efficiency cores. Cooler and easier on the battery."
         case .full:
             return "Full — use the normal macOS scheduler. macOS cannot pin an app to performance cores."
+        case .boost:
+            return "Boost — Full plus the highest latency and throughput QoS tiers. A stronger hint to the scheduler, still not a P-core pin."
         case .auto:
             return "Auto — Eco in the background, Full when in front (Pro)."
         }
@@ -750,7 +838,7 @@ struct WorkloadTab: View {
                     Text("New to Workload?")
                         .font(Theme.label(12, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("The Core column has two parts: the badge is what macOS is doing right now, the buttons are the rule you set. A row that says “follows Orca” is a bare binary — it inherits the rule of the app that launched it. Freeze pauses CPU, not memory. Kill is the only destructive action. Open the ? guide in the header for the full story.")
+                    Text(helpCopy)
                         .font(Theme.label(10))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -813,7 +901,9 @@ struct WorkloadTab: View {
     @ViewBuilder
     private func actions(_ row: Row) -> some View {
         if let app = row.sample {
-            let stopped = row.frozen || row.partial
+            let stopped = row.frozen
+                || row.partial
+                || state.frozenNames.contains(app.name)
             HStack(spacing: 4) {
                 Button(stopped ? "Unfreeze" : "Freeze") {
                     if stopped {
@@ -869,7 +959,7 @@ struct WorkloadTab: View {
                     }
                 } label: {
                     HStack(spacing: 2) {
-                        Text(mode.rawValue.capitalized)
+                        Text(LocalizedStringKey(mode.rawValue.capitalized))
                         if proGated {
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 7))
@@ -891,9 +981,133 @@ struct WorkloadTab: View {
         }
     }
 
-    /// The fourth choice: no preference. It removes the rule rather than
-    /// storing a "default" mode, so the app returns to the OS scheduler and
-    /// the row shows Default only because there is no rule.
+    /// Agent sessions get the same Eco/Full/Auto/Default controls as apps.
+    /// Auto means Full while the app that launched the session is frontmost,
+    /// Eco otherwise — an agent has no window of its own to compare.
+    @ViewBuilder
+    private func agentModeControl(row: Row, session: AgentSession) -> some View {
+        if showsCoreSegments {
+            HStack(spacing: 3) {
+                ForEach(RuleMode.allCases, id: \.self) { mode in
+                    let selected = row.rule == mode
+                    let proGated = mode == .auto && !state.isPro
+                    Button {
+                        Task {
+                            await state.setAgentRule(
+                                target: agentScope(for: session),
+                                mode: mode
+                            )
+                        }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(LocalizedStringKey(mode.rawValue.capitalized))
+                            if proGated {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 7))
+                            }
+                        }
+                        .font(Theme.label(9, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background { LiquidChoiceBackground(selected: selected) }
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!state.isPro || state.busy.contains("agentRules"))
+                    .help(agentRuleHelp(mode, source: row.source))
+                    .accessibilityLabel("Set \(mode.rawValue.capitalized) for \(row.name)")
+                }
+                agentDefaultButton(row: row, session: session)
+            }
+        } else {
+            Menu {
+                ForEach(RuleMode.allCases, id: \.self) { mode in
+                    Button {
+                        Task {
+                            await state.setAgentRule(
+                                target: agentScope(for: session),
+                                mode: mode
+                            )
+                        }
+                    } label: {
+                        if row.rule == mode {
+                            Label(mode.rawValue.capitalized, systemImage: "checkmark")
+                        } else {
+                            Text(LocalizedStringKey(mode.rawValue.capitalized))
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    Task { await state.clearAgentRule(target: agentScope(for: session)) }
+                } label: {
+                    if row.rule == nil {
+                        Label("Default", systemImage: "checkmark")
+                    } else {
+                        Text("Default")
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(LocalizedStringKey(row.rule?.rawValue.capitalized ?? "Default"))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                }
+                .font(Theme.label(9, weight: .semibold))
+                .foregroundStyle(row.rule == nil ? Theme.muted : Theme.text)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(!state.isPro || state.busy.contains("agentRules"))
+            .help("Choose Full, Eco, Auto or Default for this session.")
+        }
+    }
+
+    private func agentDefaultButton(row: Row, session: AgentSession) -> some View {
+        let selected = row.rule == nil
+        return Button {
+            Task { await state.clearAgentRule(target: agentScope(for: session)) }
+        } label: {
+            Text("Default")
+                .font(Theme.label(9, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color(hex: 0x1A1206) : Theme.muted)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background { LiquidChoiceBackground(selected: selected) }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.isPro || state.busy.contains("agentRules"))
+        .help("Default — no manual preference. An agent declaration still applies if one exists.")
+        .accessibilityLabel("Set Default for \(row.name)")
+    }
+
+    private func agentScope(for session: AgentSession) -> AgentRuleTarget {
+        agentScopes[session.id] ?? .session(session.id)
+    }
+
+    private func agentRuleHelp(_ mode: RuleMode, source: String?) -> String {
+        switch mode {
+        case .eco:
+            return "Eco — bias this session and all its workers toward efficiency cores."
+        case .full:
+            return "Full — restore the normal macOS scheduler for this session."
+        case .boost:
+            return "Boost — Full plus the highest QoS tiers for this session. A hint, not a P-core pin."
+        case .auto:
+            return "Auto — Full while \(source ?? "the app that launched it") is frontmost, Eco otherwise."
+        }
+    }
+
+    private func agentScopeLabel(_ target: AgentRuleTarget, harness: AgentHarness) -> String {
+        switch target {
+        case .session: return "This session"
+        case .project: return "This project"
+        case .harness: return "All \(harness.displayName)"
+        }
+    }
+
     private func defaultRuleButton(row: Row, bundleId: String) -> some View {
         let selected = row.rule == nil
         return Button {
@@ -925,6 +1139,30 @@ struct WorkloadTab: View {
         return "via \(first.name)\(extra)"
     }
 
+    /// Agent rows have no bundle id. Their identity is the project and the
+    /// app that launched them; at wide widths those are their own columns, so
+    /// the subtitle keeps the pid facts instead of repeating them.
+    private func rowSubtitle(_ row: Row) -> String {
+        if let agent = row.agent {
+            if showsAgentColumns {
+                return "pid \(agent.rootPid) · \(agent.pids.count) procs"
+            }
+            let project = row.project?.isEmpty == false ? row.project! : "no project"
+            return "\(project) · via \(row.source ?? "launchd")"
+        }
+        if let bundleId = row.bundleId { return bundleId }
+        return row.kind == "bin" ? originSummary(row) : ""
+    }
+
+    private func rowSubtitleHelp(_ row: Row) -> String {
+        if let agent = row.agent {
+            let project = agent.projectPath.isEmpty ? "no working directory" : agent.projectPath
+            return "\(project)\nLaunched by \(row.source ?? "launchd")\nRoot pid \(agent.rootPid)"
+        }
+        if row.kind == "bin" { return originDetail(row) }
+        return row.bundleId ?? ""
+    }
+
     private func originDetail(_ row: Row) -> String {
         row.origins.map { origin in
             let chain = origin.chain.joined(separator: " ← ")
@@ -940,6 +1178,7 @@ struct WorkloadTab: View {
 /// workload table does, kept next to the data instead of below it.
 struct WorkloadSettingsPanel: View {
     @EnvironmentObject private var state: AppState
+    @State private var confirmAgentOff = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -970,12 +1209,23 @@ struct WorkloadSettingsPanel: View {
 
             toggle(
                 title: "Agent-native rules",
-                detail: "Show the Agent sessions section and per-session rules in Workload. Manual or agent-declared Eco/Full.",
+                detail: "Show agent sessions as rows in this table, with Project and Source columns and the same Eco/Full/Boost/Auto controls as apps.",
                 isOn: Binding(
                     get: { state.config.agentNativeRules },
-                    set: { state.setAgentNativeRules($0) }
+                    set: { enabled in
+                        if enabled {
+                            state.setAgentNativeRules(true)
+                        } else {
+                            confirmAgentOff = true
+                        }
+                    }
                 )
             )
+
+            Text("Backpack Mode's automatic pause is experimental and off by default. Manual Freeze is separate and unchanged.")
+                .font(Theme.label(9))
+                .foregroundStyle(Theme.orange.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
 
             Text("More in Settings: licence, helper, startup, Nuclear and window behaviour.")
                 .font(Theme.label(9))
@@ -986,6 +1236,19 @@ struct WorkloadSettingsPanel: View {
         .frame(width: 360)
         .liquidGlassPanel(cornerRadius: 18, tint: Theme.background)
         .preferredColorScheme(.dark)
+        .confirmationDialog(
+            "Turn off Agent-native rules?",
+            isPresented: $confirmAgentOff,
+            titleVisibility: .visible
+        ) {
+            Button("Turn Off and Restore Defaults", role: .destructive) {
+                state.setAgentNativeRules(false)
+                confirmAgentOff = false
+            }
+            Button("Cancel", role: .cancel) { confirmAgentOff = false }
+        } message: {
+            Text("Every agent session returns to the normal macOS scheduler immediately. Saved project and harness rules stay on disk for next time.")
+        }
     }
 
     private var frostSettings: some View {
@@ -1069,10 +1332,10 @@ struct WorkloadSettingsPanel: View {
     ) -> some View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                Text(LocalizedStringKey(title))
                     .font(Theme.label(12, weight: .medium))
                     .foregroundStyle(Theme.text)
-                Text(detail)
+                Text(LocalizedStringKey(detail))
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

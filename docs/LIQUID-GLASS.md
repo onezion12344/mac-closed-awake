@@ -1,6 +1,6 @@
 # Liquid Glass
 
-2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. Updated in 2.18.3 with the clarified frost settings, the timer start halo and the frost specular sweep. The
+2026-12-06. The native UI uses **Apple's Liquid Glass** on macOS 26+. Updated in 2.19.0 with agent rows, Backpack Mode, Setup/localization and the experimental freeze guidance. The
 earlier revision replaced the system controls with a custom approximation and
 was wrong: the app now calls SwiftUI's native `glassEffect` API for panels,
 capsules and buttons, and uses the native switch style for toggles. macOS

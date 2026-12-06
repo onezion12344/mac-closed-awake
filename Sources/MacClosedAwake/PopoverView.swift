@@ -273,7 +273,7 @@ struct CountdownRing: View {
                 Text(value)
                     .font(Theme.number(32))
                     .foregroundStyle(Theme.text)
-                Text(statusText)
+                Text(LocalizedStringKey(statusText))
                     .font(Theme.label(10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }

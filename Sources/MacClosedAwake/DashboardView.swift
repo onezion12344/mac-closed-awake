@@ -58,6 +58,10 @@ struct DashboardView: View {
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .environment(\.mcaLowMotion, state.lowMotionActive)
+        .sheet(isPresented: $state.setupVisible) {
+            SetupView()
+                .environmentObject(state)
+        }
         .onAppear {
             if let requested = state.consumeRequestedTab() {
                 tab = requested
@@ -95,7 +99,7 @@ struct DashboardView: View {
                     HStack(spacing: 9) {
                         Image(systemName: item.icon)
                             .frame(width: 16)
-                        Text(item.rawValue)
+                        Text(LocalizedStringKey(item.rawValue))
                             .font(Theme.label(12, weight: tab == item ? .semibold : .regular))
                         Spacer(minLength: 0)
                     }
@@ -163,10 +167,10 @@ struct DashboardView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(tab.rawValue)
+                Text(LocalizedStringKey(tab.rawValue))
                     .font(Theme.label(20, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text(subtitle)
+                Text(LocalizedStringKey(subtitle))
                     .font(Theme.label(11))
                     .foregroundStyle(Theme.muted)
             }

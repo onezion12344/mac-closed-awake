@@ -43,7 +43,7 @@ AppControlAPI — the same AppState the UI uses
 |---|---|---|
 | Status | `mca_app_status` | Session, sanitised config, helper, power, thermal, rules, agents, focus, memory summary, frozen list. |
 | Timer | `mca_session_start`, `mca_session_stop` | Start a timed/forever keep-awake session or restore sleep. |
-| Config | `mca_config_get`, `mca_config_set` | Read/write allowlisted settings: keep display, battery/force/grace, notifications, low motion in Low Power Mode, thermal, pin, frost effect/visibility/animation, agent-native toggle. |
+| Config | `mca_config_get`, `mca_config_set` | Read/write allowlisted settings: keep display, battery/force/grace, notifications, low motion in Low Power Mode, thermal, pin, frost effect/visibility/animation, agent-native toggle, language, writing style, Setup completion, and the full `backpack` object or `backpackEnabled`. |
 | App rules | `mca_rules_list`, `mca_rule_set`, `mca_rule_remove` | Per-bundle Full/Eco/Auto, with the same Pro/free limits as the UI. |
 | Workload | `mca_workload_snapshot`, `mca_freeze_app`, `mca_unfreeze_app`, `mca_unfreeze_all`, `mca_kill_app` | Force a sample; SIGSTOP/SIGCONT the whole tree; the two-stage Kill. |
 | Agents | `mca_agent_sessions`, `mca_agent_rule_set`, `mca_agent_rule_clear`, plus `mca_declare_workload` / `mca_clear_workload` / `mca_list_workloads` | Manual session/project/harness rules and TTL-bounded agent declarations. |

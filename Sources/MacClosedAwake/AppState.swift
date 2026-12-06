@@ -51,6 +51,10 @@ final class AppState: ObservableObject {
     }
     @Published private(set) var helperError: String?
     @Published private(set) var thermalLevel: ThermalLevel
+    /// Backpack Mode is a closed-lid thermal guard. Its status is published so
+    /// the Timer card can show the live trigger and what it paused.
+    @Published private(set) var backpackStatus = BackpackStatus()
+    @Published var setupVisible = false
     @Published private(set) var powerSnapshot: PowerSnapshot?
     @Published private(set) var diskItems: [CleanupItem] = []
     @Published private(set) var scanningDisk = false
@@ -84,8 +88,22 @@ final class AppState: ObservableObject {
     private var rulesTimer: Timer?
     private var healthTimer: Timer?
     private var memoryTimer: Timer?
+    private var backpackTimer: Timer?
     private var refreshingHelper = false
     private var tabActivityGeneration = 0
+    /// Backpack Mode keeps its own bookkeeping so it only thaws what it froze
+    /// and only promotes what it demoted. A human freeze is never touched.
+    private let temperatureSensor: TemperatureReading = {
+        if let smc = SMCTemperature() { return smc }
+        return NoTemperatureSensor()
+    }()
+    private let systemLoad = MachSystemLoad()
+    private let lidState: LidStateReading = IOPMLidState()
+    private var backpackWasActive = false
+    private var backpackFrozen: Set<String> = []
+    private var backpackBiasedPids: Set<pid_t> = []
+    private var backpackCooldowns: [String: Date] = [:]
+    private var lastBackpackNotify: Date?
 
     /// The ice overlay is created on first use; it adds no observers or windows
     /// until an app is actually frozen.
@@ -166,6 +184,10 @@ final class AppState: ObservableObject {
                 await self.refreshFocusApps(force: true)
             }
         }
+
+        // Auto for an agent session follows the app that launched it. Orca
+        // being frontmost means the session is on screen; Terminal likewise.
+        agentRules.frontmostBundle = { [weak self] in self?.frontBundleId }
     }
 
     deinit {
@@ -173,6 +195,7 @@ final class AppState: ObservableObject {
         rulesTimer?.invalidate()
         healthTimer?.invalidate()
         memoryTimer?.invalidate()
+        backpackTimer?.invalidate()
     }
 
     // MARK: - Lifecycle
@@ -196,6 +219,7 @@ final class AppState: ObservableObject {
             await refreshNuclearReady()
             refreshRunningApps()
             await rulesTick()
+            if config.backpack.enabled { await runBackpackStep() }
         }
     }
 
@@ -216,10 +240,22 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 await self?.refreshHelper()
                 await self?.refreshPower()
+                // The Dock badge and menu are the recovery path for a frozen
+                // app, so they must not depend on the Workload tab being open.
+                await self?.refreshFrozenNames()
             }
         }
         RunLoop.main.add(health, forMode: .common)
         healthTimer = health
+
+        // Five seconds is fast enough to catch a lid-closed heat spike and
+        // slow enough that the process walk stays cheap. The timer returns
+        // immediately when Backpack Mode is off.
+        let backpack = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.runBackpackStep() }
+        }
+        RunLoop.main.add(backpack, forMode: .common)
+        backpackTimer = backpack
     }
 
     private func tickUI() {
@@ -462,6 +498,191 @@ final class AppState: ObservableObject {
         Task { await thermal.step() }
     }
 
+    func setBackpack(_ settings: BackpackSettings) {
+        setConfig { $0.setBackpack(settings) }
+        Task { await runBackpackStep() }
+    }
+
+    func setSetupCompleted(_ completed: Bool) {
+        setConfig { $0.setSetupCompleted(completed) }
+        if completed { setupVisible = false }
+    }
+
+    func setLanguage(_ language: AppLanguage) {
+        setConfig { $0.setLanguage(language) }
+        LanguageSupport.apply(language)
+    }
+
+    func setUIWritingStyle(_ style: UIWritingStyle) {
+        setConfig { $0.setUIWritingStyle(style) }
+    }
+
+    /// One Backpack tick. The timer calls it every five seconds; the settings
+    /// panel also calls it immediately after a change so the card reacts
+    /// without waiting for the next tick.
+    func runBackpackStep() async {
+        let settings = config.backpack
+        guard settings.enabled else {
+            if backpackWasActive || !backpackFrozen.isEmpty || !backpackBiasedPids.isEmpty {
+                await releaseBackpack()
+            }
+            backpackStatus = BackpackStatus(
+                enabled: false,
+                thermal: thermalLevel,
+                lidClosed: lidState.isClosed()
+            )
+            return
+        }
+
+        let snapshot = await sampler.snapshot()
+        // The Workload tab owns its own sampling cadence. When it is visible,
+        // reuse this snapshot so the table does not lag five seconds behind
+        // the backpack decision.
+        if dashboardVisible, !dashboardOccluded, visibleTab == .workload {
+            memory = snapshot
+            frozenNames = await sampler.frozenNames()
+        }
+
+        let measured = systemLoad.busyFraction().map { $0 * 100 }
+        let fallback = min(
+            100,
+            snapshot.apps.reduce(0) { $0 + $1.cpu }
+                / Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
+        )
+        let workload = measured ?? fallback
+        let thermostat = temperatureSensor.celsius()
+
+        let liveFrozen = Set(snapshot.apps.filter(\.frozen).map(\.name))
+        backpackFrozen.formIntersection(liveFrozen)
+
+        // Expired cooldowns are cheap to drop, and an app the owner just
+        // resumed must not be re-frozen by the next five-second tick.
+        let now = Date()
+        backpackCooldowns = backpackCooldowns.filter { $0.value > now }
+        let cooldownNames = Set(backpackCooldowns.keys)
+        let lidClosed = lidState.isClosed()
+
+        let input = BackpackPolicy.Input(
+            settings: settings,
+            thermal: thermalLevel,
+            temperatureC: thermostat,
+            workloadPercent: workload,
+            apps: snapshot.apps,
+            alreadyFrozen: liveFrozen,
+            appNamesWithRules: Set(rulesState.rules.map(\.name)),
+            wasActive: backpackWasActive,
+            lidClosed: lidClosed,
+            cooldownNames: cooldownNames,
+            protectedBundleIds: backpackProtectedBundleIds
+        )
+        let plan = BackpackPolicy.plan(input)
+
+        var acted = false
+        var frozenThisTick = 0
+        var biasedThisTick = 0
+        for command in plan.commands {
+            switch command {
+            case .lowerPriority(let ids):
+                let apps = snapshot.apps.filter { ids.contains($0.id) && !$0.frozen }
+                let pids = apps.flatMap(\.pids)
+                guard !pids.isEmpty else { continue }
+                _ = await rules.applyPids(pids, mode: .eco)
+                backpackBiasedPids.formUnion(pids)
+                biasedThisTick += apps.count
+                acted = true
+            case .freeze(let names):
+                for name in names {
+                    guard let app = snapshot.apps.first(where: { $0.name == name }) else {
+                        continue
+                    }
+                    let outcome = await sampler.freeze(app)
+                    if outcome.ok {
+                        backpackFrozen.insert(name)
+                        frozenThisTick += 1
+                        acted = true
+                        if config.frostOverlay { frost.show(app) }
+                    }
+                }
+                await refreshFrozenNames()
+            case .restoreSleep:
+                guard sessionActive else { continue }
+                await stopSession()
+                acted = true
+                await notifier.notify(
+                    title: "🎒 Backpack Mode restored sleep",
+                    body: "The Mac was critically hot while closed. Sleep is back on so it can cool safely."
+                )
+            }
+        }
+
+        if plan.cooling {
+            await releaseBackpack()
+        } else {
+            backpackWasActive = plan.triggered
+        }
+
+        if plan.triggered, acted, let last = lastBackpackNotify {
+            if Date().timeIntervalSince(last) >= 300 {
+                lastBackpackNotify = Date()
+                await notifier.notify(
+                    title: "🎒 Backpack Mode active",
+                    body: "\(plan.reason). Lowered priority for \(biasedThisTick) app(s)"
+                        + (frozenThisTick > 0 ? " and paused \(frozenThisTick)." : ".")
+                )
+            }
+        } else if plan.triggered, acted {
+            lastBackpackNotify = Date()
+            await notifier.notify(
+                title: "🎒 Backpack Mode active",
+                body: "\(plan.reason). Lowered priority for \(biasedThisTick) app(s)"
+                    + (frozenThisTick > 0 ? " and paused \(frozenThisTick)." : ".")
+            )
+        }
+
+        if plan.cooling {
+            backpackStatus = BackpackStatus(
+                enabled: true,
+                active: false,
+                reason: lidClosed == false ? "Lid open" : "Cooled down",
+                thermal: thermalLevel,
+                temperatureC: thermostat,
+                workloadPercent: workload,
+                frozenNames: [],
+                lastAction: Date(),
+                lidClosed: lidClosed,
+                hasSample: true
+            )
+        } else {
+            backpackStatus = BackpackStatus(
+                enabled: true,
+                active: plan.triggered,
+                reason: plan.reason,
+                thermal: thermalLevel,
+                temperatureC: thermostat,
+                workloadPercent: workload,
+                frozenNames: backpackFrozen.sorted(),
+                lastAction: acted ? Date() : nil,
+                lidClosed: lidClosed,
+                hasSample: true
+            )
+        }
+    }
+
+    /// Thaw only what this guard froze, and promote only what it demoted.
+    private func releaseBackpack() async {
+        for name in backpackFrozen.sorted() {
+            _ = await sampler.thaw(name: name)
+            if config.frostOverlay { frost.hide(name: name) }
+        }
+        if !backpackBiasedPids.isEmpty {
+            _ = await rules.applyPids(Array(backpackBiasedPids), mode: .full)
+        }
+        backpackFrozen.removeAll()
+        backpackBiasedPids.removeAll()
+        backpackWasActive = false
+        await refreshFrozenNames()
+    }
+
     func setRestoreWindow(_ enabled: Bool) {
         setConfig { $0.setRestoreWindow(enabled) }
     }
@@ -491,6 +712,14 @@ final class AppState: ObservableObject {
     /// must not be silently answered by "the Workload tab is not visible".
     /// The UI path keeps the tab/occlusion guard so a hidden window still
     /// costs no process-table walk.
+    /// The frozen list is the recovery path (Dock badge, Dock menu, menu-bar
+    /// menu). Refresh it on its own cadence instead of only when Workload is
+    /// visible, or a frozen app can hold a name no recovery UI knows about.
+    func refreshFrozenNames() async {
+        let names = await sampler.frozenNames()
+        if names != frozenNames { frozenNames = names }
+    }
+
     func refreshMemory(force: Bool = false) async {
         // Workload owns the recurring sampler, but Disk renders values from
         // the same snapshot (disk usage, RAM-based hibernation warning). Allow
@@ -520,6 +749,7 @@ final class AppState: ObservableObject {
                 frost.show(app)
             }
         }
+        await refreshFrozenNames()
         await refreshMemory()
     }
 
@@ -527,6 +757,9 @@ final class AppState: ObservableObject {
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
+        // Signal SIGCONT first. Pre-walking taskpolicy over a 20-process app
+        // adds seconds before the process is even resumed; the rule engine
+        // can re-apply a bias on its next tick, after the app is running.
         let outcome = await sampler.thaw(name: name, liveApps: memory?.apps)
         // The record is kept when a process is still stopped on purpose: a
         // half-thawed app with no record is exactly the state that used to
@@ -539,6 +772,20 @@ final class AppState: ObservableObject {
         } else if config.frostOverlay {
             frost.hide(name: name)
         }
+        if outcome.ok {
+            banner = Banner(
+                text: "Resumed \(name). A large app can take a few seconds to redraw; if it stays unresponsive, use Kill.",
+                tone: .info
+            )
+        }
+        // A human unfreeze is a request to leave this app alone. Without the
+        // cooldown the next Backpack tick can pause it again immediately.
+        if outcome.ok, config.backpack.respectManualThaw {
+            backpackCooldowns[name] = Date().addingTimeInterval(
+                TimeInterval(max(0, config.backpack.manualThawCooldownSeconds))
+            )
+        }
+        await refreshFrozenNames()
         await refreshMemory()
     }
 
@@ -546,10 +793,22 @@ final class AppState: ObservableObject {
         guard !busy.contains("memory") else { return }
         busy.insert("memory")
         defer { busy.remove("memory") }
+        // Capture what was stopped before the thaw so the cooldown covers
+        // every app a human just asked to keep running.
+        let stopped = Set(frozenNames)
+            .union(memory?.apps.filter { $0.frozen || $0.partial }.map(\.name) ?? [])
+            .union(backpackFrozen)
         // The snapshot lets Unfreeze All reach a partial group that has no record
         // (another tool, a job-control stop, or a crash between signal and save).
         _ = await sampler.thawAll(liveApps: memory?.apps)
         if config.frostOverlay { frost.hideAll() }
+        if config.backpack.respectManualThaw {
+            let until = Date().addingTimeInterval(
+                TimeInterval(max(0, config.backpack.manualThawCooldownSeconds))
+            )
+            for name in stopped { backpackCooldowns[name] = until }
+        }
+        await refreshFrozenNames()
         await refreshMemory()
     }
 
@@ -571,6 +830,7 @@ final class AppState: ObservableObject {
         } else {
             banner = Banner(text: outcome.error ?? "Could not kill \(app.name).", tone: .error)
         }
+        await refreshFrozenNames()
         await refreshMemory()
     }
 
@@ -639,6 +899,29 @@ final class AppState: ObservableObject {
     /// against `SampledApp.bundleId`, which resolves the same `.app` path.
     private var frontBundleId: String? {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    /// Auto-pause is only safe for ordinary foreground apps. Input methods,
+    /// menu-bar proxies and other non-regular agents are infrastructure: a
+    /// frozen IME breaks every app that uses it, and a frozen Magpie breaks
+    /// every agent request.
+    private var backpackProtectedBundleIds: Set<String> {
+        var ids = Set<String>()
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bundleId = app.bundleIdentifier else { continue }
+            if app.activationPolicy != .regular {
+                ids.insert(bundleId)
+            }
+        }
+        for app in runningApps {
+            let lower = app.bundleId.lowercased()
+            if ["inputmethod", "textinput", "keyboard", "ime"].contains(where: {
+                lower.contains($0)
+            }) {
+                ids.insert(app.bundleId)
+            }
+        }
+        return ids
     }
 
     private func syncFocusWatcher() {

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TimerTab: View {
     @EnvironmentObject private var state: AppState
+    @State private var showBackpackSettings = false
 
     private let presets: [(String, Int)] = [
         ("30 minutes", 1800),
@@ -36,13 +37,20 @@ struct TimerTab: View {
                         coreBlock(width: proxy.size.width)
                             .frame(
                                 maxWidth: .infinity,
-                                minHeight: min(proxy.size.height * 0.52, 360),
+                                minHeight: min(proxy.size.height * 0.32, 240),
                                 alignment: .center
                             )
                         secondaryContentBlock
                     }
                     .frame(maxWidth: .infinity)
                 }
+            }
+        }
+        .onAppear {
+            // QA hook, matching MCA_SMOKE_TAB: open the sheet for a screenshot
+            // without driving the scroll view.
+            if ProcessInfo.processInfo.environment["MCA_SMOKE_SHEET"] == "backpack" {
+                showBackpackSettings = true
             }
         }
     }
@@ -79,7 +87,7 @@ struct TimerTab: View {
     private var ringColumn: some View {
         VStack(spacing: 10) {
             CountdownRing(snapshot: state.sessionSnapshot)
-            Text(state.statusTitle)
+            Text(LocalizedStringKey(state.statusTitle))
                 .font(Theme.label(15, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
@@ -145,7 +153,10 @@ struct TimerTab: View {
             if let power = state.powerSnapshot {
                 Card {
                     HStack {
-                        Label(power.onAC ? "On charger" : "On battery", systemImage: power.onAC ? "bolt.fill" : "battery.50")
+                        Label(
+                            LocalizedStringKey(power.onAC ? "On charger" : "On battery"),
+                            systemImage: power.onAC ? "bolt.fill" : "battery.50"
+                        )
                             .font(Theme.label(12, weight: .medium))
                             .foregroundStyle(Theme.text)
                         Spacer()
@@ -196,7 +207,7 @@ struct TimerTab: View {
             }
 
             Card {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     SectionTitle(text: "Power protection")
                     settingToggle(
                         title: "Keep display awake",
@@ -243,10 +254,144 @@ struct TimerTab: View {
                 }
             }
 
+            backpackCard
+
             Text("Sessions persist in config.json; a crash or relaunch resumes them. Restore Sleep is the only action that re-enables sleep.")
                 .font(Theme.label(10))
                 .foregroundStyle(Theme.muted)
         }
+    }
+
+    private var backpackCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "backpack.fill")
+                        .foregroundStyle(Theme.gold)
+                        .font(.system(size: 15, weight: .medium))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Backpack Mode")
+                                .font(Theme.label(12, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Text("EXPERIMENTAL")
+                                .font(Theme.label(8, weight: .bold))
+                                .foregroundStyle(Theme.orange)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Theme.orange.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        Text("For a Mac in a bag: while the lid is closed, it lowers priority on the heaviest apps. Auto-pause is experimental — a paused app can take seconds to wake, so lower priority is the safe default.")
+                            .font(Theme.label(10))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { state.config.backpack.enabled },
+                        set: { enabled in
+                            updateBackpack { $0.enabled = enabled }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .tint(Theme.teal)
+                    .labelsHidden()
+                }
+
+                if state.config.backpack.enabled {
+                    LiquidSegmentedControl(
+                        options: BackpackIntensity.allCases,
+                        selection: Binding(
+                            get: { state.config.backpack.intensity },
+                            set: { intensity in
+                                updateBackpack {
+                                    $0.intensity = intensity
+                                    $0.temperatureThreshold = nil
+                                    $0.workloadThreshold = nil
+                                }
+                            }
+                        ),
+                        title: { $0.title },
+                        compact: true
+                    )
+                    .frame(maxWidth: 300)
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(state.backpackStatus.active ? Theme.orange : Theme.teal)
+                            .frame(width: 6, height: 6)
+                        Text(backpackStatusLine)
+                            .font(Theme.label(10, weight: .medium))
+                            .foregroundStyle(state.backpackStatus.active ? Theme.orange : Theme.muted)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { state.config.backpack.freezeApps },
+                        set: { enabled in
+                            updateBackpack { $0.freezeApps = enabled }
+                        }
+                    )) {
+                        HStack(spacing: 4) {
+                            Text("Pause apps automatically")
+                                .font(Theme.label(10, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Text("EXPERIMENTAL")
+                                .font(Theme.label(7, weight: .bold))
+                                .foregroundStyle(Theme.orange)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Theme.teal)
+                    .controlSize(.small)
+
+                    HStack(spacing: 8) {
+                        Button("Advanced…") { showBackpackSettings = true }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Spacer()
+                        Text(
+                            state.sessionSnapshot.isActive
+                                ? "Active while this session keeps the Mac awake."
+                                : "Start a session to use it in a bag."
+                        )
+                        .font(Theme.label(9))
+                        .foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showBackpackSettings) {
+            BackpackSettingsView(settings: state.config.backpack)
+                .environmentObject(state)
+        }
+    }
+
+    private var backpackStatusLine: String {
+        let status = state.backpackStatus
+        if !status.hasSample { return "Starting…" }
+        if status.lidClosed == false, state.config.backpack.onlyWhenLidClosed {
+            return "Lid open — no action"
+        }
+        if status.active {
+            let frozen = status.frozenNames.isEmpty
+                ? ""
+                : " · paused \(status.frozenNames.count)"
+            return "Active · \(status.reason)\(frozen)"
+        }
+        if status.temperatureC == nil, state.config.backpack.basis == .temperature {
+            let lid = status.lidClosed == true ? " · lid closed" : ""
+            return "Monitoring thermal pressure\(lid) · \(status.thermal.rawValue.capitalized)"
+        }
+        let lid = status.lidClosed == true ? " · lid closed" : ""
+        return "Monitoring\(lid) · \(status.reason)"
+    }
+
+    private func updateBackpack(_ mutate: (inout BackpackSettings) -> Void) {
+        var settings = state.config.backpack
+        mutate(&settings)
+        state.setBackpack(settings)
     }
 
     @ViewBuilder
@@ -313,7 +458,7 @@ struct TimerTab: View {
             Task { await state.startTimed(seconds) }
         } label: {
             HStack {
-                Text(label)
+                Text(LocalizedStringKey(label))
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark")
@@ -337,10 +482,10 @@ struct TimerTab: View {
     ) -> some View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(LocalizedStringKey(title))
                     .font(Theme.label(12, weight: .medium))
                     .foregroundStyle(Theme.text)
-                Text(detail)
+                Text(LocalizedStringKey(detail))
                     .font(Theme.label(10))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

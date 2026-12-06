@@ -46,6 +46,10 @@ public struct AgentSession: Identifiable, Equatable, Sendable {
     public let executable: String
     public let projectPath: String
     public let projectName: String
+    /// The outermost app that launched this session — Orca, Terminal, iTerm,
+    /// VS Code. A bare launchd job has no app; it is labelled "launchd".
+    public let sourceName: String
+    public let sourceBundleId: String?
     public let pids: [pid_t]
     public let cpu: Double
     public let memoryMB: Int
@@ -58,6 +62,8 @@ public struct AgentSession: Identifiable, Equatable, Sendable {
         executable: String,
         projectPath: String,
         projectName: String,
+        sourceName: String = "launchd",
+        sourceBundleId: String? = nil,
         pids: [pid_t],
         cpu: Double,
         memoryMB: Int
@@ -69,6 +75,8 @@ public struct AgentSession: Identifiable, Equatable, Sendable {
         self.executable = executable
         self.projectPath = projectPath
         self.projectName = projectName
+        self.sourceName = sourceName
+        self.sourceBundleId = sourceBundleId
         self.pids = pids
         self.cpu = cpu
         self.memoryMB = memoryMB
@@ -147,15 +155,18 @@ public struct LibprocAgentSessionReader: AgentSessionReading {
     private let listing: ProcessListing
     private let tree: ProcessTreeReading
     private let cwd: ProcessCwdReading
+    private let environment: ProcessEnvironmentReading
 
     public init(
         listing: ProcessListing = LibprocProcessListing(),
         tree: ProcessTreeReading = LibprocProcessTree(),
-        cwd: ProcessCwdReading = LibprocProcessCwd()
+        cwd: ProcessCwdReading = LibprocProcessCwd(),
+        environment: ProcessEnvironmentReading = LibprocProcessEnvironment()
     ) {
         self.listing = listing
         self.tree = tree
         self.cwd = cwd
+        self.environment = environment
     }
 
     public func sessions() -> [AgentSession] {
@@ -190,6 +201,7 @@ public struct LibprocAgentSessionReader: AgentSessionReading {
             }
             let pids = tree.descendants(of: root).sorted()
             let projectPath = AgentProjectPath.canonical(cwd.cwd(of: root) ?? "")
+            let source = sourceApp(pid: root, records: records, projectPath: projectPath)
             let bytes = pids.reduce(UInt64(0)) { total, pid in
                 total &+ (records[pid]?.footprintBytes ?? 0)
             }
@@ -201,6 +213,8 @@ public struct LibprocAgentSessionReader: AgentSessionReading {
                 executable: record.path,
                 projectPath: projectPath,
                 projectName: AgentProjectPath.name(for: projectPath),
+                sourceName: source.name,
+                sourceBundleId: source.bundleId,
                 pids: pids,
                 cpu: 0,
                 memoryMB: Int((Double(bytes) / 1_048_576).rounded())
@@ -213,6 +227,89 @@ public struct LibprocAgentSessionReader: AgentSessionReading {
             return lhs.rootPid < rhs.rootPid
         }
     }
+
+    /// The app that owns the terminal/session. Orca detaches its agents, so
+    /// the parent is launchd even though Orca launched them; the environment
+    /// and the Orca project path are checked before the ancestor walk.
+    private func sourceApp(
+        pid: pid_t,
+        records: [pid_t: ProcessRecord],
+        projectPath: String
+    ) -> (name: String, bundleId: String?) {
+        let env = environment.environment(of: pid)
+        if !env.isEmpty {
+            if env.keys.contains(where: { $0.hasPrefix("ORCA") })
+                || env["TERM_PROGRAM"]?.lowercased() == "orca" {
+                return ("Orca", "com.stablyai.orca")
+            }
+            if let term = env["TERM_PROGRAM"]?.lowercased() {
+                if let known = Self.knownTerminals[term] { return known }
+            }
+            if let bundle = env["__CFBundleIdentifier"], !bundle.isEmpty {
+                if let known = Self.knownApplications[bundle] { return known }
+                return (bundle, bundle)
+            }
+        }
+
+        // Orca keeps its worktrees under ~/orca/projects. The path is a
+        // reliable second signal when the environment has been scrubbed.
+        if projectPath.contains("/orca/projects/") {
+            return ("Orca", "com.stablyai.orca")
+        }
+
+        var candidates: [String] = []
+        if let record = records[pid] { candidates.append(record.path) }
+        var current = pid
+        var seen: Set<pid_t> = [pid]
+        for _ in 0 ..< 32 {
+            guard let parent = listing.parent(of: current),
+                  parent > 1,
+                  !seen.contains(parent)
+            else { break }
+            if let record = records[parent] { candidates.append(record.path) }
+            seen.insert(parent)
+            current = parent
+        }
+        for path in candidates {
+            guard let bundlePath = BundleIdentity.bundlePath(forProcessPath: path) else {
+                continue
+            }
+            var name = (bundlePath as NSString).lastPathComponent
+            if name.hasSuffix(".app") { name.removeLast(4) }
+            return (name.isEmpty ? "app" : name, BundleIdentity.bundleId(bundlePath: bundlePath))
+        }
+        return ("launchd", nil)
+    }
+
+    /// Host names emitted by the common terminals. Bundle ids are the same
+    /// identity the app rules use, so the Source column can link them later.
+    private static let knownTerminals: [String: (String, String?)] = [
+        "apple_terminal": ("Terminal", "com.apple.Terminal"),
+        "iterm.app": ("iTerm2", "com.googlecode.iterm2"),
+        "vscode": ("Visual Studio Code", "com.microsoft.VSCode"),
+        "warpterminal": ("Warp", "dev.warp.Warp-Stable"),
+        "ghostty": ("Ghostty", "com.mitchellh.ghostty"),
+        "wezterm": ("WezTerm", "com.github.wez.wezterm"),
+        "kitty": ("kitty", "net.kovidgoyal.kitty"),
+        "alacritty": ("Alacritty", "org.alacritty"),
+        "hyper": ("Hyper", "co.zeit.hyper"),
+        "orca": ("Orca", "com.stablyai.orca"),
+        "tmux": ("tmux", nil),
+    ]
+
+    private static let knownApplications: [String: (String, String?)] = [
+        "com.stablyai.orca": ("Orca", "com.stablyai.orca"),
+        "com.apple.Terminal": ("Terminal", "com.apple.Terminal"),
+        "com.googlecode.iterm2": ("iTerm2", "com.googlecode.iterm2"),
+        "com.microsoft.VSCode": ("Visual Studio Code", "com.microsoft.VSCode"),
+        "com.microsoft.VSCodeInsiders": ("Visual Studio Code", "com.microsoft.VSCodeInsiders"),
+        "dev.warp.Warp-Stable": ("Warp", "dev.warp.Warp-Stable"),
+        "com.mitchellh.ghostty": ("Ghostty", "com.mitchellh.ghostty"),
+        "com.github.wez.wezterm": ("WezTerm", "com.github.wez.wezterm"),
+        "net.kovidgoyal.kitty": ("kitty", "net.kovidgoyal.kitty"),
+        "org.alacritty": ("Alacritty", "org.alacritty"),
+        "co.zeit.hyper": ("Hyper", "co.zeit.hyper"),
+    ]
 
     private func hasHarnessAncestor(
         pid: pid_t,

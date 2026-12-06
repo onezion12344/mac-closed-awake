@@ -237,6 +237,8 @@ final class AppControlAPI {
                 "harness": row.session.harness.rawValue,
                 "project": row.session.projectPath,
                 "project_name": row.session.projectName,
+                "source": row.session.sourceName,
+                "source_bundle_id": row.session.sourceBundleId ?? NSNull(),
                 "root_pid": Int(row.session.rootPid),
                 "pids": row.session.pids.map(Int.init),
                 "memory_mb": row.session.memoryMB,
@@ -377,6 +379,41 @@ final class AppControlAPI {
             state.setRestoreWindow(try bool(value, key))
         case "agentNativeRules":
             state.setAgentNativeRules(try bool(value, key))
+        case "language":
+            guard let language = AppLanguage(rawValue: try string(value, key)) else {
+                throw ControlFailure(code: "bad_request", message: "Unknown language.")
+            }
+            state.setLanguage(language)
+        case "uiStyle":
+            guard let style = UIWritingStyle(rawValue: try string(value, key)) else {
+                throw ControlFailure(code: "bad_request", message: "Unknown uiStyle.")
+            }
+            state.setUIWritingStyle(style)
+        case "setupCompleted":
+            state.setSetupCompleted(try bool(value, key))
+        case "backpack":
+            guard let object = value as? [String: Any],
+                  JSONSerialization.isValidJSONObject(object)
+            else {
+                throw ControlFailure(
+                    code: "bad_request",
+                    message: "backpack needs an object of BackpackSettings fields."
+                )
+            }
+            let data = try JSONSerialization.data(withJSONObject: object)
+            do {
+                let settings = try JSONDecoder().decode(BackpackSettings.self, from: data)
+                state.setBackpack(settings)
+            } catch {
+                throw ControlFailure(
+                    code: "bad_request",
+                    message: "backpack: \(error.localizedDescription)"
+                )
+            }
+        case "backpackEnabled":
+            var settings = state.config.backpack
+            settings.enabled = try bool(value, key)
+            state.setBackpack(settings)
         case "pinned":
             state.setPinned(try bool(value, key))
         case "frostOverlay":

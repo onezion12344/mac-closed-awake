@@ -25,6 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.showDashboard()
         }
         state.start()
+        // First launch of a fresh install gets Setup. A smoke run or a dev
+        // config directory can opt out; an upgraded config decodes as
+        // completed and never sees this sheet.
+        if ProcessInfo.processInfo.environment["MCA_SMOKE_DASHBOARD"] == nil,
+           ProcessInfo.processInfo.environment["MCA_SKIP_SETUP"] == nil {
+            state.setupVisible = !state.config.setupCompleted
+        }
         startControlServer()
         installStatusItem()
         installZoomShortcut()
@@ -243,6 +250,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.isEnabled = false
         menu.addItem(status)
         menu.addItem(.separator())
+
+        // A frozen app cannot answer its own Dock icon. The menu-bar menu is a
+        // second recovery path beside the Dock menu and the Workload row.
+        let frozenNames = state.frozenNames
+        if !frozenNames.isEmpty {
+            let frozen = NSMenu()
+            for name in frozenNames {
+                let item = NSMenuItem(
+                    title: "Unfreeze \(name)",
+                    action: #selector(unfreezeFromDock(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = name
+                frozen.addItem(item)
+            }
+            frozen.addItem(.separator())
+            let all = NSMenuItem(
+                title: "Unfreeze All",
+                action: #selector(unfreezeAllFromDock),
+                keyEquivalent: ""
+            )
+            all.target = self
+            frozen.addItem(all)
+            let parent = NSMenuItem(
+                title: "Frozen apps (\(frozenNames.count))",
+                action: nil,
+                keyEquivalent: ""
+            )
+            parent.submenu = frozen
+            menu.addItem(parent)
+            menu.addItem(.separator())
+        }
 
         let presets = NSMenu()
         for (label, seconds) in [("30 minutes", 1800), ("1 hour", 3600), ("2 hours", 7200), ("4 hours", 14_400)] {

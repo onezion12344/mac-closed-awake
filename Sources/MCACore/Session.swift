@@ -420,6 +420,32 @@ public final class SessionStore {
         saveConfig()
     }
 
+    public func setSetupCompleted(_ completed: Bool) {
+        config.setupCompleted = completed
+        saveConfig()
+        emit()
+    }
+
+    public func setLanguage(_ language: AppLanguage) {
+        config.language = language
+        saveConfig()
+        emit()
+    }
+
+    public func setUIWritingStyle(_ style: UIWritingStyle) {
+        config.uiStyle = style
+        saveConfig()
+        emit()
+    }
+
+    /// One atomic write for the whole Backpack block. The guard re-reads it on
+    /// its next tick; toggling it never needs a relaunch.
+    public func setBackpack(_ settings: BackpackSettings) {
+        config.backpack = settings
+        saveConfig()
+        emit()
+    }
+
     public func setWindowBounds(_ bounds: WindowBounds?) {
         config.windowBounds = bounds
         saveConfig()
